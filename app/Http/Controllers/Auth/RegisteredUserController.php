@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Auth;
 
 use App\Http\Controllers\Controller;
 use App\Models\User;
+use App\Services\AuditLogger;
 use Illuminate\Auth\Events\Registered;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -44,6 +45,14 @@ class RegisteredUserController extends Controller
         event(new Registered($user));
 
         Auth::login($user);
+
+        AuditLogger::record(
+            modul: 'Auth',
+            aksi: 'REGISTER',
+            deskripsi: 'Akun pelapor baru terdaftar: ' . $user->name . ' (' . $user->email . ').',
+            dataBaru: ['name' => $user->name, 'email' => $user->email, 'peran' => $user->peran ?? 'pelapor'],
+            actor: $user
+        );
 
         return redirect(route('dashboard', absolute: false));
     }

@@ -111,6 +111,86 @@
             }
             return { icon: '📁', label: 'File', class: 'bg-slate-100 text-slate-700 border-slate-300 hover:bg-slate-200' };
         }
+
+        // Helper Log Aktivitas (Jejak Audit) Manager
+        function logActivityManager(totalRows) {
+            return {
+                searchLog: '',
+                filterPeran: '',
+                filterModul: '',
+                filterAksi: '',
+                filterTanggalDari: '',
+                filterTanggalSampai: '',
+                perPageLog: 10,
+                currentPageLog: 1,
+                filteredLogCount: totalRows,
+                showModalDetailLog: false,
+                detailLog: { waktu: '', nama: '', peran: '', modul: '', aksi: '', kode_tiket: '', status_sebelum: '', status_sesudah: '', deskripsi: '', ip: '', user_agent: '', data_lama: null, data_baru: null },
+                get totalPagesLog() { return Math.ceil(this.filteredLogCount / this.perPageLog) || 1; },
+                get startIndexLog() { return this.filteredLogCount === 0 ? 0 : (this.currentPageLog - 1) * this.perPageLog + 1; },
+                get endIndexLog() { return Math.min(this.currentPageLog * this.perPageLog, this.filteredLogCount); },
+                resetFilterLogs() {
+                    this.searchLog = '';
+                    this.filterPeran = '';
+                    this.filterModul = '';
+                    this.filterAksi = '';
+                    this.filterTanggalDari = '';
+                    this.filterTanggalSampai = '';
+                    this.currentPageLog = 1;
+                    this.filterLogs();
+                },
+                filterLogs() {
+                    const table = document.getElementById('table-log-aktivitas');
+                    if (!table) return;
+                    const rows = Array.from(table.querySelectorAll('tbody tr[data-log-row="true"]'));
+                    const q = this.searchLog.toLowerCase().trim();
+                    const peran = this.filterPeran.toLowerCase();
+                    const modul = this.filterModul.toLowerCase();
+                    const aksi = this.filterAksi.toLowerCase();
+                    const tglDari = this.filterTanggalDari;
+                    const tglSampai = this.filterTanggalSampai;
+
+                    let matched = [];
+                    rows.forEach(row => {
+                        const text = row.innerText.toLowerCase();
+                        const rPeran = (row.dataset.peran || '').toLowerCase();
+                        const rModul = (row.dataset.modul || '').toLowerCase();
+                        const rAksi = (row.dataset.aksi || '').toLowerCase();
+                        const rTanggal = row.dataset.tanggal || '';
+
+                        const okSearch = !q || text.includes(q);
+                        const okPeran = !peran || rPeran === peran;
+                        const okModul = !modul || rModul === modul;
+                        const okAksi = !aksi || rAksi === aksi;
+                        const okDari = !tglDari || rTanggal >= tglDari;
+                        const okSampai = !tglSampai || rTanggal <= tglSampai;
+
+                        if (okSearch && okPeran && okModul && okAksi && okDari && okSampai) {
+                            matched.push(row);
+                        } else {
+                            row.style.display = 'none';
+                        }
+                    });
+
+                    this.filteredLogCount = matched.length;
+                    if (this.currentPageLog > this.totalPagesLog) this.currentPageLog = this.totalPagesLog || 1;
+                    if (this.currentPageLog < 1) this.currentPageLog = 1;
+
+                    const start = (this.currentPageLog - 1) * parseInt(this.perPageLog);
+                    const end = start + parseInt(this.perPageLog);
+
+                    matched.forEach((row, idx) => {
+                        if (idx >= start && idx < end) {
+                            row.style.display = '';
+                            const noCell = row.querySelector('.col-no');
+                            if (noCell) noCell.textContent = idx + 1;
+                        } else {
+                            row.style.display = 'none';
+                        }
+                    });
+                }
+            };
+        }
     </script>
 </head>
 <body class="bg-slate-50 font-sans text-slate-800 antialiased" x-data="{ tab: 'beranda', sidebarOpen: false }">
@@ -175,7 +255,11 @@
                 Data Bukti
             </button>
 
-            <p class="px-3 text-xs font-semibold text-slate-500 uppercase tracking-wider mb-2 mt-6">Laporan & Rekap</p>
+            <p class="px-3 text-xs font-semibold text-slate-500 uppercase tracking-wider mb-2 mt-6">Laporan & Audit</p>
+            <button @click="tab = 'log_aktivitas'; sidebarOpen = false" :class="tab === 'log_aktivitas' ? 'bg-bjm-gold/10 text-bjm-gold border-l-4 border-bjm-gold' : 'hover:bg-slate-800 hover:text-white border-l-4 border-transparent'" class="w-full flex items-center gap-3 px-3 py-2.5 rounded-r-lg text-sm font-medium transition-colors">
+                <svg class="w-5 h-5 opacity-75" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg>
+                Log Aktivitas
+            </button>
             <button @click="tab = 'laporan'; sidebarOpen = false" :class="tab === 'laporan' ? 'bg-bjm-gold/10 text-bjm-gold border-l-4 border-bjm-gold' : 'hover:bg-slate-800 hover:text-white border-l-4 border-transparent'" class="w-full flex items-center gap-3 px-3 py-2.5 rounded-r-lg text-sm font-medium transition-colors">
                 <svg class="w-5 h-5 opacity-75" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 17v-2m3 2v-4m3 4v-6m2 10H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"></path></svg>
                 Cetak Rekapitulasi
@@ -2185,6 +2269,233 @@
                 </div>
 
 
+                <!-- MENU 7: LOG AKTIVITAS (JEJAK AUDIT) -->
+                <div x-show="tab === 'log_aktivitas'" x-transition.opacity style="display: none;"
+                    x-init="filterLogs()" x-data="logActivityManager({{ count($dataLogAktivitas) }})">
+                    <div class="px-6 py-4 border-b border-slate-200 bg-white flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                        <div>
+                            <div class="flex items-center gap-2">
+                                <h3 class="text-lg font-bold text-slate-800">Log Aktivitas & Jejak Audit Sistem</h3>
+                                <span class="bg-amber-50 text-amber-700 border border-amber-200 text-[10px] font-extrabold uppercase px-2.5 py-0.5 rounded-full">Read-Only</span>
+                            </div>
+                            <p class="text-xs text-slate-500 mt-0.5">Rekaman kronologis permanen setiap perubahan status kasus dan aksi pengguna (maks. 500 log terbaru).</p>
+                        </div>
+                        <a href="{{ route('admin.rekap.cetak', 'log_aktivitas') }}" target="_blank" class="inline-flex items-center gap-2 px-3.5 py-2 bg-slate-800 hover:bg-slate-700 text-white rounded-lg text-xs font-bold shadow-sm transition-all transform hover:scale-105 self-start sm:self-auto">
+                            🖨️ Cetak PDF Audit
+                        </a>
+                    </div>
+
+                    <!-- Baris Filter & Pencarian Log Aktivitas -->
+                    <div class="px-4 py-3 bg-slate-50/70 border-b border-slate-200 space-y-3 text-xs text-slate-600">
+                        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-2.5">
+                            <input type="text" x-model="searchLog" @input="currentPageLog = 1; filterLogs()" placeholder="Cari pengguna, tiket, deskripsi..." class="lg:col-span-2 bg-white border border-slate-300 rounded-lg px-3 py-1.5 text-xs focus:border-bjm-gold outline-none">
+                            <select x-model="filterPeran" @change="currentPageLog = 1; filterLogs()" class="bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs font-medium focus:border-bjm-gold outline-none">
+                                <option value="">Semua Peran</option>
+                                <option value="admin">Admin</option>
+                                <option value="verifikator">Verifikator</option>
+                                <option value="investigator">Investigator</option>
+                                <option value="pelapor">Pelapor</option>
+                            </select>
+                            <select x-model="filterModul" @change="currentPageLog = 1; filterLogs()" class="bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs font-medium focus:border-bjm-gold outline-none">
+                                <option value="">Semua Modul</option>
+                                <option value="Auth">Auth</option>
+                                <option value="Pengaduan">Pengaduan</option>
+                                <option value="Verifikasi">Verifikasi</option>
+                                <option value="Investigasi">Investigasi</option>
+                                <option value="Tindak Lanjut">Tindak Lanjut</option>
+                                <option value="Bukti">Bukti</option>
+                                <option value="Master Data">Master Data</option>
+                                <option value="Laporan">Laporan</option>
+                            </select>
+                            <select x-model="filterAksi" @change="currentPageLog = 1; filterLogs()" class="bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs font-medium focus:border-bjm-gold outline-none">
+                                <option value="">Semua Aksi</option>
+                                <option value="LOGIN">LOGIN</option>
+                                <option value="LOGOUT">LOGOUT</option>
+                                <option value="REGISTER">REGISTER</option>
+                                <option value="CREATE">CREATE</option>
+                                <option value="UPDATE">UPDATE</option>
+                                <option value="DELETE">DELETE</option>
+                                <option value="VERIFY">VERIFY</option>
+                                <option value="REJECT">REJECT</option>
+                                <option value="INVESTIGATE">INVESTIGATE</option>
+                                <option value="FOLLOW_UP">FOLLOW_UP</option>
+                                <option value="EXPORT">EXPORT</option>
+                            </select>
+                            <button type="button" @click="resetFilterLogs()" class="bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 rounded-lg px-3 py-1.5 text-xs font-bold transition">
+                                ↺ Reset Filter
+                            </button>
+                        </div>
+                        <div class="flex flex-wrap items-center justify-between gap-3">
+                            <div class="flex items-center gap-1.5 font-medium">
+                                <span>Tampilkan</span>
+                                <select x-model="perPageLog" @change="currentPageLog = 1; filterLogs()" class="bg-white border border-slate-300 rounded px-2 py-1 text-xs font-semibold focus:border-bjm-gold outline-none">
+                                    <option value="10">10</option><option value="25">25</option><option value="50">50</option><option value="100">100</option>
+                                </select>
+                                <span>data</span>
+                            </div>
+                            <div class="flex flex-wrap items-center gap-2">
+                                <span class="font-semibold text-slate-500">Periode:</span>
+                                <input type="date" x-model="filterTanggalDari" @change="currentPageLog = 1; filterLogs()" class="bg-white border border-slate-300 rounded px-2 py-1 text-xs focus:border-bjm-gold outline-none">
+                                <span>s/d</span>
+                                <input type="date" x-model="filterTanggalSampai" @change="currentPageLog = 1; filterLogs()" class="bg-white border border-slate-300 rounded px-2 py-1 text-xs focus:border-bjm-gold outline-none">
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="overflow-x-auto">
+                        <table id="table-log-aktivitas" class="w-full text-left border-collapse border border-slate-200">
+                            <thead class="bg-slate-50 text-slate-500 text-[11px] uppercase font-bold tracking-wider border-b border-slate-200">
+                                <tr>
+                                    <th class="px-3 py-2.5 border border-slate-200 text-center w-10">No</th>
+                                    <th class="px-3 py-2.5 border border-slate-200 whitespace-nowrap">Waktu</th>
+                                    <th class="px-3 py-2.5 border border-slate-200 whitespace-nowrap">Pengguna & Peran</th>
+                                    <th class="px-3 py-2.5 border border-slate-200 whitespace-nowrap">Modul & Aksi</th>
+                                    <th class="px-3 py-2.5 border border-slate-200 whitespace-nowrap">Kode Kasus</th>
+                                    <th class="px-3 py-2.5 border border-slate-200 whitespace-nowrap">Perubahan Status</th>
+                                    <th class="px-3 py-2.5 border border-slate-200">Deskripsi Aktivitas</th>
+                                    <th class="px-3 py-2.5 border border-slate-200 text-center">Detail</th>
+                                </tr>
+                            </thead>
+                            <tbody class="divide-y divide-slate-100 text-xs">
+                                @forelse($dataLogAktivitas as $idx => $log)
+                                <tr data-log-row="true"
+                                    data-peran="{{ $log->peran_pengguna ?? '' }}"
+                                    data-modul="{{ $log->modul }}"
+                                    data-aksi="{{ $log->aksi }}"
+                                    data-tanggal="{{ $log->created_at ? $log->created_at->format('Y-m-d') : '' }}"
+                                    class="odd:bg-white even:bg-slate-50/60 hover:bg-amber-50/40 transition">
+                                    <td class="px-3 py-2.5 text-center text-slate-500 font-medium border border-slate-200 col-no">{{ $idx + 1 }}</td>
+                                    <td class="px-3 py-2.5 text-slate-600 border border-slate-200 whitespace-nowrap font-mono text-[11px]">
+                                        <span class="font-bold text-slate-800 block">{{ $log->created_at ? $log->created_at->format('d/m/Y') : '-' }}</span>
+                                        <span class="text-slate-400">{{ $log->created_at ? $log->created_at->format('H:i:s') : '' }}</span>
+                                    </td>
+                                    <td class="px-3 py-2.5 border border-slate-200 whitespace-nowrap">
+                                        <p class="font-bold text-slate-800">{{ $log->nama_pengguna }}</p>
+                                        <span class="inline-block mt-0.5 px-2 py-0.5 rounded text-[10px] font-bold uppercase border
+                                            {{ $log->peran_pengguna == 'admin' ? 'bg-amber-50 text-amber-700 border-amber-200' :
+                                               ($log->peran_pengguna == 'verifikator' ? 'bg-emerald-50 text-emerald-700 border-emerald-200' :
+                                               ($log->peran_pengguna == 'investigator' ? 'bg-blue-50 text-blue-700 border-blue-200' :
+                                               'bg-slate-100 text-slate-600 border-slate-200')) }}">
+                                            {{ $log->peran_pengguna ?? 'sistem' }}
+                                        </span>
+                                    </td>
+                                    <td class="px-3 py-2.5 border border-slate-200 whitespace-nowrap">
+                                        <span class="block text-[11px] font-semibold text-slate-700">{{ $log->modul }}</span>
+                                        <span class="inline-block mt-0.5 px-2 py-0.5 rounded text-[10px] font-extrabold uppercase border
+                                            {{ in_array($log->aksi, ['DELETE', 'REJECT']) ? 'bg-red-50 text-red-700 border-red-200' :
+                                               (in_array($log->aksi, ['CREATE', 'VERIFY', 'FOLLOW_UP']) ? 'bg-emerald-50 text-emerald-700 border-emerald-200' :
+                                               (in_array($log->aksi, ['UPDATE', 'INVESTIGATE']) ? 'bg-blue-50 text-blue-700 border-blue-200' :
+                                               'bg-slate-100 text-slate-700 border-slate-200')) }}">
+                                            {{ $log->aksi }}
+                                        </span>
+                                    </td>
+                                    <td class="px-3 py-2.5 border border-slate-200 whitespace-nowrap font-mono font-bold text-slate-700">
+                                        @if($log->kode_tiket)
+                                            @if($log->pengaduan_id)
+                                                <a href="{{ route('admin.show', $log->pengaduan_id) }}" class="text-blue-600 hover:underline">{{ $log->kode_tiket }}</a>
+                                            @else
+                                                <span class="text-slate-500">{{ $log->kode_tiket }}</span>
+                                            @endif
+                                        @else
+                                            <span class="text-slate-400">-</span>
+                                        @endif
+                                    </td>
+                                    <td class="px-3 py-2.5 border border-slate-200 whitespace-nowrap">
+                                        @if($log->status_sebelum || $log->status_sesudah)
+                                            <div class="inline-flex items-center gap-1 text-[10px] font-bold uppercase">
+                                                <span class="px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 border border-slate-200">{{ $log->status_sebelum ?? 'BARU' }}</span>
+                                                <span class="text-slate-400">&rarr;</span>
+                                                <span class="px-1.5 py-0.5 rounded bg-amber-50 text-amber-700 border border-amber-200">{{ $log->status_sesudah ?? 'HAPUS' }}</span>
+                                            </div>
+                                        @else
+                                            <span class="text-slate-400">-</span>
+                                        @endif
+                                    </td>
+                                    <td class="px-3 py-2.5 border border-slate-200 text-slate-700 max-w-xs">
+                                        <p class="line-clamp-2 text-[11px] leading-snug" title="{{ $log->deskripsi }}">{{ $log->deskripsi }}</p>
+                                    </td>
+                                    <td class="px-3 py-2.5 border border-slate-200 text-center whitespace-nowrap">
+                                        <button type="button" @click='showModalDetailLog = true; detailLog = {
+                                            waktu: {{ json_encode($log->created_at ? $log->created_at->format("d/m/Y H:i:s") : "-") }},
+                                            nama: {{ json_encode($log->nama_pengguna) }},
+                                            peran: {{ json_encode($log->peran_pengguna ?? "-") }},
+                                            modul: {{ json_encode($log->modul) }},
+                                            aksi: {{ json_encode($log->aksi) }},
+                                            kode_tiket: {{ json_encode($log->kode_tiket ?? "-") }},
+                                            status_sebelum: {{ json_encode($log->status_sebelum ?? "-") }},
+                                            status_sesudah: {{ json_encode($log->status_sesudah ?? "-") }},
+                                            deskripsi: {{ json_encode($log->deskripsi) }},
+                                            ip: {{ json_encode($log->ip_address ?? "-") }},
+                                            user_agent: {{ json_encode($log->user_agent ?? "-") }},
+                                            data_lama: {{ json_encode($log->data_lama) }},
+                                            data_baru: {{ json_encode($log->data_baru) }}
+                                        }' class="px-2.5 py-1 bg-slate-100 hover:bg-bjm-dark text-slate-700 hover:text-white rounded text-[11px] font-bold transition border border-slate-200">
+                                            Inspect
+                                        </button>
+                                    </td>
+                                </tr>
+                                @empty
+                                <tr>
+                                    <td colspan="8" class="p-8 text-center text-slate-500 italic border border-slate-200">Belum ada rekaman log aktivitas.</td>
+                                </tr>
+                                @endforelse
+                            </tbody>
+                        </table>
+                    </div>
+
+                    <div class="px-4 py-2.5 bg-slate-50 border-t border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-slate-600">
+                        <div class="font-medium">
+                            Menampilkan <span class="font-bold text-slate-800" x-text="startIndexLog"></span> sampai <span class="font-bold text-slate-800" x-text="endIndexLog"></span> dari <span class="font-bold text-slate-800" x-text="filteredLogCount"></span> log
+                        </div>
+                        <div class="flex items-center gap-1">
+                            <button type="button" @click="if(currentPageLog > 1){ currentPageLog--; filterLogs(); }" :disabled="currentPageLog <= 1" class="px-3 py-1 border border-slate-300 rounded bg-white hover:bg-slate-100 disabled:opacity-50">Sebelumnya</button>
+                            <span class="px-3 py-1 font-bold text-slate-700">Hal <span x-text="currentPageLog"></span> / <span x-text="totalPagesLog"></span></span>
+                            <button type="button" @click="if(currentPageLog < totalPagesLog){ currentPageLog++; filterLogs(); }" :disabled="currentPageLog >= totalPagesLog" class="px-3 py-1 border border-slate-300 rounded bg-white hover:bg-slate-100 disabled:opacity-50">Selanjutnya</button>
+                        </div>
+                    </div>
+
+                    <!-- Modal Detail Log Aktivitas -->
+                    <div x-show="showModalDetailLog" class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-sm px-4" style="display: none;" x-transition>
+                        <div @click.away="showModalDetailLog = false" class="bg-white rounded-2xl shadow-xl w-full max-w-2xl overflow-hidden flex flex-col max-h-[90vh]">
+                            <div class="bg-bjm-dark p-4 border-b-4 border-bjm-gold flex justify-between items-center text-white">
+                                <h3 class="font-bold text-base">🔍 Detail Jejak Audit Aktivitas</h3>
+                                <button type="button" @click="showModalDetailLog = false" class="text-slate-300 hover:text-white">✕</button>
+                            </div>
+                            <div class="p-5 overflow-y-auto space-y-4 text-xs">
+                                <div class="grid grid-cols-2 gap-3 bg-slate-50 p-4 rounded-xl border border-slate-200">
+                                    <div><span class="text-slate-400 font-bold uppercase text-[10px] block">Waktu</span><span class="font-mono font-bold text-slate-800" x-text="detailLog.waktu"></span></div>
+                                    <div><span class="text-slate-400 font-bold uppercase text-[10px] block">Pelaku & Peran</span><span class="font-bold text-slate-800" x-text="detailLog.nama + ' (' + detailLog.peran + ')'"></span></div>
+                                    <div><span class="text-slate-400 font-bold uppercase text-[10px] block">Modul / Aksi</span><span class="font-bold text-slate-800" x-text="detailLog.modul + ' / ' + detailLog.aksi"></span></div>
+                                    <div><span class="text-slate-400 font-bold uppercase text-[10px] block">Kode Kasus</span><span class="font-mono font-bold text-slate-800" x-text="detailLog.kode_tiket"></span></div>
+                                    <div><span class="text-slate-400 font-bold uppercase text-[10px] block">Transisi Status</span><span class="font-bold uppercase text-amber-700" x-text="detailLog.status_sebelum + ' → ' + detailLog.status_sesudah"></span></div>
+                                    <div><span class="text-slate-400 font-bold uppercase text-[10px] block">Alamat IP</span><span class="font-mono text-slate-700" x-text="detailLog.ip"></span></div>
+                                </div>
+                                <div>
+                                    <span class="text-slate-500 font-bold uppercase text-[10px] block mb-1">Deskripsi</span>
+                                    <div class="p-3 bg-slate-50 border border-slate-200 rounded-lg text-slate-700 leading-relaxed" x-text="detailLog.deskripsi"></div>
+                                </div>
+                                <div class="grid grid-cols-1 md:grid-cols-2 gap-3" x-show="detailLog.data_lama || detailLog.data_baru">
+                                    <div>
+                                        <span class="text-rose-600 font-bold uppercase text-[10px] block mb-1">Data Sebelum (Lama)</span>
+                                        <pre class="p-3 bg-rose-50/60 border border-rose-200 rounded-lg text-[11px] font-mono text-slate-700 overflow-x-auto whitespace-pre-wrap" x-text="detailLog.data_lama ? JSON.stringify(detailLog.data_lama, null, 2) : '-'"></pre>
+                                    </div>
+                                    <div>
+                                        <span class="text-emerald-600 font-bold uppercase text-[10px] block mb-1">Data Sesudah (Baru)</span>
+                                        <pre class="p-3 bg-emerald-50/60 border border-emerald-200 rounded-lg text-[11px] font-mono text-slate-700 overflow-x-auto whitespace-pre-wrap" x-text="detailLog.data_baru ? JSON.stringify(detailLog.data_baru, null, 2) : '-'"></pre>
+                                    </div>
+                                </div>
+                                <div>
+                                    <span class="text-slate-400 font-bold uppercase text-[10px] block mb-1">User Agent / Perangkat</span>
+                                    <p class="text-[11px] text-slate-500 font-mono break-all" x-text="detailLog.user_agent"></p>
+                                </div>
+                            </div>
+                            <div class="px-5 py-3 bg-slate-50 border-t border-slate-200 flex justify-end">
+                                <button type="button" @click="showModalDetailLog = false" class="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-white rounded-lg text-xs font-bold">Tutup</button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
                 <!-- MENU 8: LAPORAN & REKAP (CETAK REKAPITULASI) -->
                 <div x-show="tab === 'laporan'" x-transition.opacity style="display: none;">
                     <div class="px-6 py-4 border-b border-slate-200 bg-white">
@@ -2383,6 +2694,22 @@
                                     </div>
                                     <a href="{{ route('admin.kasus.export.excel') }}" class="w-full text-center inline-flex justify-center items-center gap-2 px-4 py-2 bg-green-600 hover:bg-green-700 text-white rounded-lg text-xs font-bold transition shadow-sm">
                                         📊 Unduh Excel (.xlsx)
+                                    </a>
+                                </div>
+
+                                <!-- Card: Jejak Audit & Log Aktivitas -->
+                                <div class="bg-white p-5 rounded-xl border border-slate-200 shadow-sm hover:shadow-md transition flex flex-col justify-between">
+                                    <div>
+                                        <div class="flex items-center gap-3 mb-3">
+                                            <div class="p-2.5 bg-amber-50 text-amber-600 rounded-lg text-lg">
+                                                🛡️
+                                            </div>
+                                            <h4 class="font-bold text-slate-800 text-sm">Log Aktivitas (Jejak Audit)</h4>
+                                        </div>
+                                        <p class="text-xs text-slate-500 leading-relaxed mb-5">Rekapitulasi jejak audit perubahan status berjenjang dan seluruh aktivitas pengguna sistem.</p>
+                                    </div>
+                                    <a href="{{ route('admin.rekap.cetak', 'log_aktivitas') }}" target="_blank" class="w-full text-center inline-flex justify-center items-center gap-2 px-4 py-2 bg-slate-800 hover:bg-slate-700 text-white rounded-lg text-xs font-bold transition shadow-sm">
+                                        🖨️ Cetak PDF Audit
                                     </a>
                                 </div>
                             </div>

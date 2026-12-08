@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Auth;
 
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Auth\LoginRequest;
+use App\Services\AuditLogger;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -28,6 +29,13 @@ class AuthenticatedSessionController extends Controller
 
         $request->session()->regenerate();
 
+        AuditLogger::record(
+            modul: 'Auth',
+            aksi: 'LOGIN',
+            deskripsi: 'Pengguna ' . $request->user()->name . ' (' . ($request->user()->peran ?? 'pelapor') . ') berhasil masuk ke sistem.',
+            actor: $request->user()
+        );
+
         // === LOGIKA REDIRECT BERDASARKAN PERAN (STERIL DARI VERIFIKATOR) ===
         $peran = $request->user()->peran;
 
@@ -51,6 +59,16 @@ class AuthenticatedSessionController extends Controller
      */
     public function destroy(Request $request): RedirectResponse
     {
+        $user = $request->user();
+        if ($user) {
+            AuditLogger::record(
+                modul: 'Auth',
+                aksi: 'LOGOUT',
+                deskripsi: 'Pengguna ' . $user->name . ' (' . ($user->peran ?? 'pelapor') . ') keluar dari sistem.',
+                actor: $user
+            );
+        }
+
         Auth::guard('web')->logout();
 
         $request->session()->invalidate();

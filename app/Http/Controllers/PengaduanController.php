@@ -9,6 +9,7 @@ use Illuminate\Support\Str;
 use App\Models\Tanggapan; 
 use Illuminate\Support\Facades\Storage;
 use App\Models\Kategori;
+use App\Services\AuditLogger;
 
 class PengaduanController extends Controller
 {
@@ -67,7 +68,7 @@ class PengaduanController extends Controller
         $namaKategori = $kategori ? $kategori->nama_kategori : '-';
 
         // Simpan ke Database
-        Pengaduan::create([
+        $pengaduan = Pengaduan::create([
             'kode_tiket'       => $kodeTiket,
             'user_id'          => Auth::id(), 
             'nama_pelapor'     => $request->nama_pelapor, 
@@ -83,6 +84,21 @@ class PengaduanController extends Controller
             'lampiran_bukti'   => $pathBukti,
             'status'           => 'masuk', 
         ]);
+
+        AuditLogger::record(
+            modul: 'Pengaduan',
+            aksi: 'CREATE',
+            deskripsi: 'Pelapor mengirimkan laporan pengaduan baru "' . $pengaduan->judul_laporan . '" (' . $kodeTiket . ').',
+            pengaduan: $pengaduan,
+            statusSebelum: null,
+            statusSesudah: 'masuk',
+            dataBaru: [
+                'kode_tiket'       => $kodeTiket,
+                'judul_laporan'    => $pengaduan->judul_laporan,
+                'kategori_laporan' => $namaKategori,
+                'lokasi_kejadian'  => $pengaduan->lokasi_kejadian,
+            ]
+        );
 
         return redirect()->route('pelapor.dashboard')
             ->with('success', 'Laporan berhasil dikirim! Kode Kasus: ' . $kodeTiket);
@@ -131,6 +147,7 @@ class PengaduanController extends Controller
         ]);
 
         $pengaduan = Pengaduan::findOrFail($id);
+        $statusLama = $pengaduan->status;
         
         $dataUpdate = [
             'status'         => 'tindak_lanjut', 
@@ -148,6 +165,20 @@ class PengaduanController extends Controller
         }
 
         $pengaduan->update($dataUpdate);
+
+        AuditLogger::record(
+            modul: 'Investigasi',
+            aksi: 'INVESTIGATE',
+            deskripsi: 'Investigator ' . (Auth::user()->name ?? '-') . ' menyelesaikan kertas kerja investigasi kasus ' . $pengaduan->kode_tiket . ' dan meneruskan ke tahap Tindak Lanjut.',
+            pengaduan: $pengaduan,
+            statusSebelum: $statusLama,
+            statusSesudah: 'tindak_lanjut',
+            dataBaru: [
+                'instansi_id'    => $request->instansi_id,
+                'pihak_terlibat' => $request->pihak_terlibat,
+                'kesimpulan'     => $request->kesimpulan,
+            ]
+        );
 
         return redirect()->route('investigator.dashboard')
                         ->with('success', 'Kertas kerja hasil pemeriksaan lapangan berhasil disimpan dan masuk ke antrean Tindak Lanjut Verifikator.');
@@ -192,10 +223,29 @@ class PengaduanController extends Controller
         }
 
         // 4. Update data di tabel pengaduan
+        $dataLama = [
+            'pesan_susulan'    => $pengaduan->pesan_susulan,
+            'lampiran_susulan' => $pengaduan->lampiran_susulan,
+        ];
+
         $pengaduan->update([
             'pesan_susulan' => $request->isi_pesan,
             'lampiran_susulan' => $lampiranPath,
         ]);
+
+        AuditLogger::record(
+            modul: 'Pengaduan',
+            aksi: 'UPDATE',
+            deskripsi: 'Pelapor menambahkan informasi/bukti susulan pada kasus ' . $pengaduan->kode_tiket . '.',
+            pengaduan: $pengaduan,
+            statusSebelum: $pengaduan->status,
+            statusSesudah: $pengaduan->status,
+            dataLama: $dataLama,
+            dataBaru: [
+                'pesan_susulan'    => $request->isi_pesan,
+                'lampiran_susulan' => $lampiranPath,
+            ]
+        );
 
         return redirect()->back()->with('success', 'Informasi dan bukti tambahan berhasil disimpan ke dalam data kasus.');
     }

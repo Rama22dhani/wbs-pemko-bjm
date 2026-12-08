@@ -52,4 +52,9 @@ class User extends Authenticatable
     {
         return $this->hasOne(Pegawai::class, 'user_id');
     }
+
+    public function logAktivitas()
+    {
+        return $this->hasMany(LogAktivitas::class, 'user_id')->latest('created_at');
+    }
 }

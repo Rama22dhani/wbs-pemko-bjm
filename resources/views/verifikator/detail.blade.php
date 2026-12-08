@@ -70,6 +70,12 @@
                 Tindak Lanjut
             </button>
             @endif
+
+            <button @click="tab = 'audit'" :class="tab === 'audit' ? 'bg-bjm-dark text-white shadow-md' : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'" class="px-5 py-2.5 rounded-lg font-bold text-sm transition-all flex items-center gap-2 whitespace-nowrap">
+                <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg>
+                Riwayat Audit
+                <span class="px-2 py-0.5 text-[10px] rounded-full bg-amber-500/20 text-amber-600 font-extrabold">{{ $pengaduan->logAktivitas->count() }}</span>
+            </button>
         </div>
 
         <!-- TAB: DATA KASUS -->
@@ -393,6 +399,52 @@
             </div>
         </div>
         @endif
+
+        <!-- TAB: RIWAYAT AUDIT & PERUBAHAN STATUS -->
+        <div x-show="tab === 'audit'" style="display: none;" class="bg-white border border-slate-200 rounded-2xl p-6 sm:p-10 shadow-lg shadow-slate-200/50" x-transition.opacity>
+            <div class="flex items-center justify-between border-b border-slate-200 pb-4 mb-6">
+                <div>
+                    <h3 class="text-lg font-extrabold text-slate-800">Jejak Audit & Riwayat Persetujuan Berjenjang</h3>
+                    <p class="text-xs text-slate-500 mt-0.5">Rekaman kronologis seluruh aksi dan perpindahan status pada kasus #{{ $pengaduan->kode_tiket }}.</p>
+                </div>
+                <span class="px-3 py-1 bg-amber-50 text-amber-700 border border-amber-200 rounded-full text-xs font-bold">{{ $pengaduan->logAktivitas->count() }} Aktivitas</span>
+            </div>
+
+            @if($pengaduan->logAktivitas->isEmpty())
+                <div class="p-10 text-center text-slate-400 text-sm italic bg-slate-50 rounded-xl border border-dashed border-slate-200">
+                    Belum ada rekaman jejak audit untuk kasus ini.
+                </div>
+            @else
+                <div class="relative pl-6 border-l-2 border-slate-200 space-y-6">
+                    @foreach($pengaduan->logAktivitas as $log)
+                    <div class="relative">
+                        <span class="absolute -left-[33px] top-1 w-4 h-4 rounded-full border-2 border-white shadow
+                            {{ in_array($log->aksi, ['DELETE', 'REJECT']) ? 'bg-red-500' :
+                               (in_array($log->aksi, ['CREATE', 'VERIFY', 'FOLLOW_UP']) ? 'bg-emerald-500' : 'bg-amber-500') }}"></span>
+                        <div class="bg-slate-50 border border-slate-200 rounded-xl p-4 hover:shadow-sm transition">
+                            <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
+                                <div class="flex items-center gap-2">
+                                    <span class="font-bold text-slate-800 text-sm">{{ $log->nama_pengguna }}</span>
+                                    <span class="px-2 py-0.5 text-[10px] font-bold uppercase rounded bg-slate-200 text-slate-700">{{ $log->peran_pengguna ?? 'sistem' }}</span>
+                                    <span class="px-2 py-0.5 text-[10px] font-extrabold uppercase rounded bg-amber-100 text-amber-800">{{ $log->modul }} &bull; {{ $log->aksi }}</span>
+                                </div>
+                                <span class="text-xs font-mono text-slate-500">{{ $log->created_at ? $log->created_at->format('d M Y, H:i:s') : '-' }}</span>
+                            </div>
+                            <p class="text-sm text-slate-700 leading-relaxed">{{ $log->deskripsi }}</p>
+                            @if($log->status_sebelum || $log->status_sesudah)
+                                <div class="mt-2.5 inline-flex items-center gap-2 text-[11px] font-bold uppercase bg-white px-3 py-1 rounded-lg border border-slate-200">
+                                    <span class="text-slate-500">Status:</span>
+                                    <span class="text-slate-700">{{ $log->status_sebelum ?? 'BARU' }}</span>
+                                    <span class="text-amber-500">&rarr;</span>
+                                    <span class="text-emerald-700">{{ $log->status_sesudah ?? 'HAPUS' }}</span>
+                                </div>
+                            @endif
+                        </div>
+                    </div>
+                    @endforeach
+                </div>
+            @endif
+        </div>
     </div>
 </body>
 </html>

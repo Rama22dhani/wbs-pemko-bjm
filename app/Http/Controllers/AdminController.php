@@ -6,6 +6,8 @@ use Illuminate\Http\Request;
 use App\Models\User;
 use App\Models\Pegawai;
 use App\Models\Pengaduan;
+use App\Models\LogAktivitas;
+use App\Services\AuditLogger;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Storage;
@@ -72,6 +74,9 @@ class AdminController extends Controller
         // 11. DATA INSTANSI
         $instansis = Instansi::orderBy('id', 'asc')->get();
 
+        // 12. DATA LOG AKTIVITAS (JEJAK AUDIT)
+        $dataLogAktivitas = LogAktivitas::with(['user', 'pengaduan'])->latest('created_at')->limit(500)->get();
+
         return view('admin.dashboard', compact(
             'dataPegawai', 
             'dataMasterPegawai', 
@@ -84,14 +89,15 @@ class AdminController extends Controller
             'dataTindakLanjut',
             'dataInfoTambahan',
             'kategoris',
-            'instansis'
+            'instansis',
+            'dataLogAktivitas'
         ));
     }
 
     // FUNGSI MENAMPILKAN BERKAS KASUS (DETAIL ADMIN)
     public function show($id)
     {
-        $pengaduan = Pengaduan::with(['instansi', 'investigator', 'user', 'kategori'])->findOrFail($id);
+        $pengaduan = Pengaduan::with(['instansi', 'investigator', 'user', 'kategori', 'logAktivitas'])->findOrFail($id);
         return view('admin.detail', compact('pengaduan'));
     }
 
@@ -133,6 +139,8 @@ class AdminController extends Controller
         ]);
 
         $kasus = Pengaduan::findOrFail($id);
+        $statusLama = $kasus->status;
+        $dataLama = $kasus->only(['pihak_penindak', 'tanggal_tindak_lanjut', 'tindak_lanjut', 'status']);
 
         if ($request->has('kategori_id')) {
             $kategori = \App\Models\Kategori::find($request->kategori_id);
@@ -182,6 +190,17 @@ class AdminController extends Controller
             'status' => 'selesai'
         ]));
 
+        AuditLogger::record(
+            modul: 'Tindak Lanjut',
+            aksi: 'FOLLOW_UP',
+            deskripsi: 'Admin memperbarui/menetapkan keputusan tindak lanjut kasus ' . $kasus->kode_tiket . ' (Penindak: ' . $request->pihak_penindak . ').',
+            pengaduan: $kasus,
+            statusSebelum: $statusLama,
+            statusSesudah: 'selesai',
+            dataLama: $dataLama,
+            dataBaru: $kasus->only(['pihak_penindak', 'tanggal_tindak_lanjut', 'tindak_lanjut', 'status'])
+        );
+
         return redirect()->route('admin.dashboard')->with('success', 'Data Tindak Lanjut / Keputusan beserta file bukti berhasil disimpan!');
     }
 
@@ -195,12 +214,19 @@ class AdminController extends Controller
             'peran' => 'required|in:admin,investigator,verifikator',
         ]);
 
-        User::create([
+        $pegawai = User::create([
             'name' => $request->name,
             'email' => $request->email,
             'password' => Hash::make($request->password),
             'peran' => $request->peran,
         ]);
+
+        AuditLogger::record(
+            modul: 'Master Data',
+            aksi: 'CREATE',
+            deskripsi: 'Admin membuat akun akses pengawas baru: ' . $pegawai->name . ' (' . $pegawai->peran . ').',
+            dataBaru: ['name' => $pegawai->name, 'email' => $pegawai->email, 'peran' => $pegawai->peran]
+        );
 
         return redirect()->back()->with('success', 'Data Pegawai Berhasil Ditambahkan');
     }
@@ -226,7 +252,16 @@ class AdminController extends Controller
             $data['password'] = Hash::make($request->password);
         }
 
+        $dataLama = $pegawai->only(['name', 'email', 'peran']);
         $pegawai->update($data);
+
+        AuditLogger::record(
+            modul: 'Master Data',
+            aksi: 'UPDATE',
+            deskripsi: 'Admin memperbarui akun akses pengawas: ' . $pegawai->name . ' (' . $pegawai->peran . ').',
+            dataLama: $dataLama,
+            dataBaru: $pegawai->only(['name', 'email', 'peran'])
+        );
 
         return redirect()->back()->with('success', 'Data Pegawai berhasil diperbarui!');
     }
@@ -238,7 +273,15 @@ class AdminController extends Controller
         }
 
         $pegawai = User::findOrFail($id);
+        $dataLama = $pegawai->only(['name', 'email', 'peran']);
         $pegawai->delete();
+
+        AuditLogger::record(
+            modul: 'Master Data',
+            aksi: 'DELETE',
+            deskripsi: 'Admin menghapus akun akses pengawas: ' . $dataLama['name'] . ' (' . $dataLama['peran'] . ').',
+            dataLama: $dataLama
+        );
         
         return redirect()->back()->with('success', 'Data Pegawai berhasil dihapus!');
     }
@@ -252,12 +295,19 @@ class AdminController extends Controller
             'password' => 'required|string|min:8',
         ]);
 
-        User::create([
+        $pengguna = User::create([
             'name' => $request->name,
             'email' => $request->email,
             'password' => Hash::make($request->password),
             'peran' => 'pelapor', 
         ]);
+
+        AuditLogger::record(
+            modul: 'Master Data',
+            aksi: 'CREATE',
+            deskripsi: 'Admin menambahkan akun pelapor baru: ' . $pengguna->name . ' (' . $pengguna->email . ').',
+            dataBaru: ['name' => $pengguna->name, 'email' => $pengguna->email, 'peran' => 'pelapor']
+        );
 
         return redirect()->back()->with('success', 'Data Masyarakat berhasil ditambahkan!');
     }
@@ -281,7 +331,16 @@ class AdminController extends Controller
             $data['password'] = Hash::make($request->password);
         }
 
+        $dataLama = $pengguna->only(['name', 'email']);
         $pengguna->update($data);
+
+        AuditLogger::record(
+            modul: 'Master Data',
+            aksi: 'UPDATE',
+            deskripsi: 'Admin memperbarui data akun pelapor: ' . $pengguna->name . '.',
+            dataLama: $dataLama,
+            dataBaru: $pengguna->only(['name', 'email'])
+        );
 
         return redirect()->back()->with('success', 'Data Masyarakat berhasil diperbarui!');
     }
@@ -289,13 +348,28 @@ class AdminController extends Controller
     public function destroyPengguna($id)
     {
         $pengguna = User::findOrFail($id);
+        $dataLama = $pengguna->only(['name', 'email', 'peran']);
         $pengguna->delete();
+
+        AuditLogger::record(
+            modul: 'Master Data',
+            aksi: 'DELETE',
+            deskripsi: 'Admin menghapus akun pelapor: ' . $dataLama['name'] . ' (' . $dataLama['email'] . ').',
+            dataLama: $dataLama
+        );
+
         return redirect()->back()->with('success', 'Data Masyarakat berhasil dihapus!');
     }
 
     public function updateKasus(Request $request, $id)
     {
         $kasus = Pengaduan::findOrFail($id);
+        $statusLama = $kasus->status;
+        $dataLama = $kasus->only([
+            'kode_tiket', 'judul_laporan', 'kategori_laporan', 'lokasi_kejadian',
+            'status', 'tingkat_pelanggaran', 'investigator_id', 'catatan_verifikator',
+            'alasan_penolakan', 'tindak_lanjut', 'pihak_penindak'
+        ]);
 
         $request->validate([
             'kode_tiket'            => 'required|string|max:255|unique:pengaduans,kode_tiket,' . $kasus->id,
@@ -402,12 +476,31 @@ class AdminController extends Controller
 
         $kasus->update($data);
 
+        AuditLogger::record(
+            modul: 'Pengaduan',
+            aksi: 'UPDATE',
+            deskripsi: 'Admin memperbarui data kasus ' . $kasus->kode_tiket . ($statusLama !== $kasus->status ? ' (status: ' . $statusLama . ' → ' . $kasus->status . ')' : '') . '.',
+            pengaduan: $kasus,
+            statusSebelum: $statusLama,
+            statusSesudah: $kasus->status,
+            dataLama: $dataLama,
+            dataBaru: $kasus->only([
+                'kode_tiket', 'judul_laporan', 'kategori_laporan', 'lokasi_kejadian',
+                'status', 'tingkat_pelanggaran', 'investigator_id', 'catatan_verifikator',
+                'alasan_penolakan', 'tindak_lanjut', 'pihak_penindak'
+            ])
+        );
+
         return redirect()->back()->with('success', 'Seluruh data kasus dan lampiran berhasil diperbarui!');
     }
 
     public function destroyKasus($id)
     {
         $kasus = Pengaduan::findOrFail($id);
+        $kodeTiket = $kasus->kode_tiket;
+        $statusLama = $kasus->status;
+        $dataLama = $kasus->only(['kode_tiket', 'judul_laporan', 'nama_pelapor', 'kategori_laporan', 'status']);
+
         if ($kasus->lampiran_bukti && Storage::disk('public')->exists($kasus->lampiran_bukti)) {
             Storage::disk('public')->delete($kasus->lampiran_bukti);
         }
@@ -418,6 +511,16 @@ class AdminController extends Controller
             Storage::disk('public')->delete($kasus->lampiran_susulan);
         }
         $kasus->delete();
+
+        AuditLogger::record(
+            modul: 'Pengaduan',
+            aksi: 'DELETE',
+            deskripsi: 'Admin menghapus permanen kasus ' . $kodeTiket . ' ("' . ($dataLama['judul_laporan'] ?? '-') . '").',
+            statusSebelum: $statusLama,
+            statusSesudah: null,
+            dataLama: $dataLama,
+            kodeTiket: $kodeTiket
+        );
 
         return redirect()->back()->with('success', 'Data Kasus beserta seluruh buktinya berhasil dihapus permanen!');
     }
@@ -431,11 +534,23 @@ class AdminController extends Controller
         ]);
 
         $kasus = Pengaduan::findOrFail($id);
+        $dataLama = $kasus->only(['tingkat_pelanggaran', 'investigator_id', 'catatan_verifikator']);
         $kasus->update([
             'tingkat_pelanggaran' => $request->tingkat_pelanggaran,
             'investigator_id' => $request->investigator_id,
             'catatan_verifikator' => $request->catatan_verifikator,
         ]);
+
+        AuditLogger::record(
+            modul: 'Verifikasi',
+            aksi: 'UPDATE',
+            deskripsi: 'Admin memperbarui data verifikasi pelanggaran kasus ' . $kasus->kode_tiket . '.',
+            pengaduan: $kasus,
+            statusSebelum: $kasus->status,
+            statusSesudah: $kasus->status,
+            dataLama: $dataLama,
+            dataBaru: $kasus->only(['tingkat_pelanggaran', 'investigator_id', 'catatan_verifikator'])
+        );
 
         return redirect()->back()->with('success', 'Data Verifikasi Pelanggaran berhasil diperbarui!');
     }
@@ -443,12 +558,24 @@ class AdminController extends Controller
     public function destroyPelanggaran($id)
     {
         $kasus = Pengaduan::findOrFail($id);
+        $statusLama = $kasus->status;
+        $dataLama = $kasus->only(['tingkat_pelanggaran', 'investigator_id', 'catatan_verifikator', 'status']);
         $kasus->update([
             'tingkat_pelanggaran' => null,
             'investigator_id'     => null,
             'catatan_verifikator' => null,
             'status'              => 'masuk', 
         ]);
+
+        AuditLogger::record(
+            modul: 'Verifikasi',
+            aksi: 'DELETE',
+            deskripsi: 'Admin mereset data verifikasi kasus ' . $kasus->kode_tiket . ' kembali ke status masuk.',
+            pengaduan: $kasus,
+            statusSebelum: $statusLama,
+            statusSesudah: 'masuk',
+            dataLama: $dataLama
+        );
 
         return redirect()->back()->with('success', 'Data Verifikasi berhasil direset!');
     }
@@ -465,6 +592,7 @@ class AdminController extends Controller
         ]);
 
         $kasus = Pengaduan::findOrFail($id);
+        $dataLama = $kasus->only(['instansi_id', 'fakta_lapangan', 'pihak_terlibat', 'kesimpulan', 'investigator_id']);
         
         $dataUpdate = [
             'instansi_id'     => $request->has('instansi_id') ? $request->instansi_id : $kasus->instansi_id,
@@ -488,12 +616,25 @@ class AdminController extends Controller
 
         $kasus->update($dataUpdate);
 
+        AuditLogger::record(
+            modul: 'Investigasi',
+            aksi: 'UPDATE',
+            deskripsi: 'Admin mengoreksi kertas kerja investigasi kasus ' . $kasus->kode_tiket . '.',
+            pengaduan: $kasus,
+            statusSebelum: $kasus->status,
+            statusSesudah: $kasus->status,
+            dataLama: $dataLama,
+            dataBaru: $kasus->only(['instansi_id', 'fakta_lapangan', 'pihak_terlibat', 'kesimpulan', 'investigator_id'])
+        );
+
         return redirect()->back()->with('success', 'Kertas kerja investigasi berhasil dikoreksi!');
     }
 
     public function destroyInvestigasi($id)
     {
         $kasus = Pengaduan::findOrFail($id);
+        $statusLama = $kasus->status;
+        $dataLama = $kasus->only(['fakta_lapangan', 'pihak_terlibat', 'kesimpulan', 'status']);
         if ($kasus->bukti_investigasi && Storage::disk('public')->exists($kasus->bukti_investigasi)) {
             Storage::disk('public')->delete($kasus->bukti_investigasi);
         }
@@ -506,12 +647,24 @@ class AdminController extends Controller
             'status' => 'investigasi', 
         ]);
 
+        AuditLogger::record(
+            modul: 'Investigasi',
+            aksi: 'DELETE',
+            deskripsi: 'Admin mereset data investigasi kasus ' . $kasus->kode_tiket . ' kembali ke tahap Investigasi.',
+            pengaduan: $kasus,
+            statusSebelum: $statusLama,
+            statusSesudah: 'investigasi',
+            dataLama: $dataLama
+        );
+
         return redirect()->back()->with('success', 'Data investigasi berhasil direset. Status kasus dikembalikan menjadi Proses Investigasi.');
     }
 
     public function destroyTindakLanjut($id)
     {
         $kasus = Pengaduan::findOrFail($id);
+        $statusLama = $kasus->status;
+        $dataLama = $kasus->only(['pihak_penindak', 'tanggal_tindak_lanjut', 'tindak_lanjut', 'status']);
         
         $kasus->update([
             'pihak_penindak'        => null,
@@ -519,6 +672,16 @@ class AdminController extends Controller
             'tindak_lanjut'         => null,
             'status'                => 'investigasi', // Lebih aman dikembalikan ke investigasi
         ]);
+
+        AuditLogger::record(
+            modul: 'Tindak Lanjut',
+            aksi: 'DELETE',
+            deskripsi: 'Admin membatalkan keputusan tindak lanjut kasus ' . $kasus->kode_tiket . ' (dikembalikan ke status investigasi).',
+            pengaduan: $kasus,
+            statusSebelum: $statusLama,
+            statusSesudah: 'investigasi',
+            dataLama: $dataLama
+        );
 
         return redirect()->back()->with('success', 'Keputusan Tindak Lanjut berhasil dibatalkan. Data dikembalikan ke tabel Antrean Input Tindak Lanjut.');
     }
@@ -580,12 +743,21 @@ class AdminController extends Controller
 
         $kasus->save();
 
+        AuditLogger::record(
+            modul: 'Bukti',
+            aksi: 'UPDATE',
+            deskripsi: 'Admin memperbarui berkas bukti pada kasus ' . $kasus->kode_tiket . '.',
+            pengaduan: $kasus,
+            dataBaru: $kasus->only(['lampiran_bukti', 'lampiran_susulan', 'bukti_investigasi'])
+        );
+
         return redirect()->back()->with('success', 'File bukti berhasil diperbarui!');
     }
 
     public function destroyBukti($id)
     {
         $kasus = Pengaduan::findOrFail($id);
+        $dataLama = $kasus->only(['lampiran_bukti', 'lampiran_susulan', 'bukti_investigasi']);
         
         // 1. Hapus Lampiran Bukti Awal
         if ($kasus->lampiran_bukti && Storage::disk('public')->exists($kasus->lampiran_bukti)) {
@@ -614,6 +786,14 @@ class AdminController extends Controller
             'bukti_investigasi' => null
         ]);
 
+        AuditLogger::record(
+            modul: 'Bukti',
+            aksi: 'DELETE',
+            deskripsi: 'Admin menghapus seluruh berkas bukti pada kasus ' . $kasus->kode_tiket . '.',
+            pengaduan: $kasus,
+            dataLama: $dataLama
+        );
+
         return redirect()->back()->with('success', 'Seluruh file bukti pada kasus ini berhasil dihapus permanen!');
     }
 
@@ -625,7 +805,17 @@ class AdminController extends Controller
         ]);
 
         $kasus = Pengaduan::findOrFail($id);
+        $dataLama = ['pesan_susulan' => $kasus->pesan_susulan];
         $kasus->update($validatedData);
+
+        AuditLogger::record(
+            modul: 'Pengaduan',
+            aksi: 'UPDATE',
+            deskripsi: 'Admin memperbarui informasi tambahan kasus ' . $kasus->kode_tiket . '.',
+            pengaduan: $kasus,
+            dataLama: $dataLama,
+            dataBaru: $validatedData
+        );
 
         return redirect()->back()->with('success', 'Informasi tambahan berhasil diperbarui!');
     }
@@ -633,6 +823,7 @@ class AdminController extends Controller
     public function destroyInfoTambahan($id)
     {
         $kasus = Pengaduan::findOrFail($id);
+        $dataLama = $kasus->only(['pesan_susulan', 'lampiran_susulan']);
         
         if ($kasus->lampiran_susulan && Storage::disk('public')->exists($kasus->lampiran_susulan)) {
             Storage::disk('public')->delete($kasus->lampiran_susulan);
@@ -643,6 +834,14 @@ class AdminController extends Controller
             'lampiran_susulan' => null,
         ]);
 
+        AuditLogger::record(
+            modul: 'Pengaduan',
+            aksi: 'DELETE',
+            deskripsi: 'Admin menghapus informasi tambahan beserta lampiran pada kasus ' . $kasus->kode_tiket . '.',
+            pengaduan: $kasus,
+            dataLama: $dataLama
+        );
+
         return redirect()->back()->with('success', 'Informasi tambahan beserta lampirannya berhasil dihapus permanen!');
     }
 
@@ -650,6 +849,14 @@ class AdminController extends Controller
     public function cetakPdf($id)
     {
         $pengaduan = Pengaduan::with(['user', 'user.pegawai', 'investigator', 'investigator.pegawai'])->findOrFail($id);
+
+        AuditLogger::record(
+            modul: 'Laporan',
+            aksi: 'EXPORT',
+            deskripsi: 'Admin mencetak Berita Acara PDF detail kasus ' . $pengaduan->kode_tiket . '.',
+            pengaduan: $pengaduan
+        );
+
         $pdf = Pdf::loadView('admin.pdf_detail', compact('pengaduan'));
 
         return $pdf->stream('Laporan_SAPA_PEMKO_'. $pengaduan->kode_tiket . '.pdf', ['Attachment' => false]);
@@ -708,10 +915,20 @@ class AdminController extends Controller
                 $title = "LAPORAN DATA MASTER INSTANSI";
                 $data = Instansi::withCount(['pegawais', 'pengaduans'])->orderBy('id', 'asc')->get();
                 break;
+            case 'log_aktivitas':
+                $title = "LAPORAN JEJAK AUDIT & LOG AKTIVITAS PENGGUNA";
+                $data = LogAktivitas::with(['user', 'pengaduan'])->latest('created_at')->limit(500)->get();
+                break;
 
             default:
                 return redirect()->back()->with('error', 'Kategori rekapitulasi tidak valid!');
         }
+
+        AuditLogger::record(
+            modul: 'Laporan',
+            aksi: 'EXPORT',
+            deskripsi: 'Admin mencetak laporan rekapitulasi PDF kategori: ' . strtoupper($kategori) . '.'
+        );
 
         $pdf = Pdf::loadView('admin.pdf_rekap', compact('data', 'title', 'kategori'));
         
@@ -720,6 +937,12 @@ class AdminController extends Controller
 
     public function exportExcel()
     {
+        AuditLogger::record(
+            modul: 'Laporan',
+            aksi: 'EXPORT',
+            deskripsi: 'Admin mengekspor seluruh data pengaduan ke format Excel (.xlsx).'
+        );
+
         return Excel::download(new PengaduanExport, 'Data-Pengaduan-Pemko-' . date('Y-m-d') . '.xlsx');
     }
 
@@ -727,12 +950,24 @@ class AdminController extends Controller
     public function verifikasiKasus(Request $request, $id)
     {
         $kasus = Pengaduan::findOrFail($id);
+        $statusLama = $kasus->status;
 
         if ($request->keputusan == 'tolak') {
             $kasus->update([
                 'status' => 'ditolak',
                 'catatan_verifikator' => $request->catatan_verifikator
             ]);
+
+            AuditLogger::record(
+                modul: 'Verifikasi',
+                aksi: 'REJECT',
+                deskripsi: 'Admin menolak laporan kasus ' . $kasus->kode_tiket . '.',
+                pengaduan: $kasus,
+                statusSebelum: $statusLama,
+                statusSesudah: 'ditolak',
+                dataBaru: ['catatan_verifikator' => $request->catatan_verifikator]
+            );
+
             $pesan = 'Laporan kasus berhasil ditolak & ditutup!';
         } else {
             $request->validate([
@@ -746,6 +981,22 @@ class AdminController extends Controller
                 'investigator_id' => $request->investigator_id,
                 'catatan_verifikator' => $request->catatan_verifikator
             ]);
+
+            $investigator = User::find($request->investigator_id);
+            AuditLogger::record(
+                modul: 'Verifikasi',
+                aksi: 'VERIFY',
+                deskripsi: 'Admin memverifikasi kasus ' . $kasus->kode_tiket . ' dan mendisposisikan ke Investigator ' . ($investigator->name ?? '-') . '.',
+                pengaduan: $kasus,
+                statusSebelum: $statusLama,
+                statusSesudah: 'investigasi',
+                dataBaru: [
+                    'tingkat_pelanggaran' => $request->tingkat_pelanggaran,
+                    'investigator_id'     => $request->investigator_id,
+                    'catatan_verifikator' => $request->catatan_verifikator,
+                ]
+            );
+
             $pesan = 'Laporan berhasil diverifikasi & didisposisikan ke meja Investigator!';
         }
 
@@ -770,13 +1021,22 @@ class AdminController extends Controller
             'status_aktif' => 'required|in:Aktif,Nonaktif',
         ]);
 
-        Pegawai::create($validated);
+        $pegawai = Pegawai::create($validated);
+
+        AuditLogger::record(
+            modul: 'Master Data',
+            aksi: 'CREATE',
+            deskripsi: 'Admin menambahkan Master Data Pegawai: ' . $pegawai->nama_pegawai . ' (NIP: ' . $pegawai->nip . ').',
+            dataBaru: $pegawai->only(['nip', 'nama_pegawai', 'status_kepegawaian', 'instansi_id', 'jabatan', 'status_aktif'])
+        );
+
         return redirect()->back()->with('success', 'Master Data Pegawai berhasil ditambahkan!');
     }
 
     public function updateMasterPegawai(Request $request, $id)
     {
         $pegawai = Pegawai::findOrFail($id);
+        $dataLama = $pegawai->only(['nip', 'nama_pegawai', 'status_kepegawaian', 'instansi_id', 'jabatan', 'status_aktif']);
         $validated = $request->validate([
             'user_id' => 'nullable|exists:users,id',
             'nip' => 'required|string|unique:pegawais,nip,'.$id,
@@ -793,13 +1053,31 @@ class AdminController extends Controller
         ]);
 
         $pegawai->update($validated);
+
+        AuditLogger::record(
+            modul: 'Master Data',
+            aksi: 'UPDATE',
+            deskripsi: 'Admin memperbarui Master Data Pegawai: ' . $pegawai->nama_pegawai . ' (NIP: ' . $pegawai->nip . ').',
+            dataLama: $dataLama,
+            dataBaru: $pegawai->only(['nip', 'nama_pegawai', 'status_kepegawaian', 'instansi_id', 'jabatan', 'status_aktif'])
+        );
+
         return redirect()->back()->with('success', 'Master Data Pegawai berhasil diperbarui!');
     }
 
     public function destroyMasterPegawai($id)
     {
         $pegawai = Pegawai::findOrFail($id);
+        $dataLama = $pegawai->only(['nip', 'nama_pegawai', 'status_kepegawaian', 'instansi_id', 'jabatan']);
         $pegawai->delete();
+
+        AuditLogger::record(
+            modul: 'Master Data',
+            aksi: 'DELETE',
+            deskripsi: 'Admin menghapus Master Data Pegawai: ' . $dataLama['nama_pegawai'] . ' (NIP: ' . $dataLama['nip'] . ').',
+            dataLama: $dataLama
+        );
+
         return redirect()->back()->with('success', 'Master Data Pegawai berhasil dihapus!');
     }
 }

@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use Illuminate\Http\Request;
 
 use App\Models\Instansi;
+use App\Services\AuditLogger;
 
 class InstansiController extends Controller
 {
@@ -15,7 +16,14 @@ class InstansiController extends Controller
             'singkatan' => 'nullable|string|max:50',
         ]);
 
-        Instansi::create($request->all());
+        $instansi = Instansi::create($request->all());
+
+        AuditLogger::record(
+            modul: 'Master Data',
+            aksi: 'CREATE',
+            deskripsi: 'Menambahkan master data instansi baru: ' . $instansi->nama_instansi . '.',
+            dataBaru: ['nama_instansi' => $instansi->nama_instansi, 'singkatan' => $instansi->singkatan]
+        );
 
         return redirect()->back()->with('success', 'Data Instansi berhasil ditambahkan!');
     }
@@ -29,7 +37,16 @@ class InstansiController extends Controller
             'singkatan' => 'nullable|string|max:50',
         ]);
 
+        $dataLama = ['nama_instansi' => $instansi->nama_instansi, 'singkatan' => $instansi->singkatan];
         $instansi->update($request->all());
+
+        AuditLogger::record(
+            modul: 'Master Data',
+            aksi: 'UPDATE',
+            deskripsi: 'Memperbarui master data instansi: ' . $instansi->nama_instansi . '.',
+            dataLama: $dataLama,
+            dataBaru: ['nama_instansi' => $instansi->nama_instansi, 'singkatan' => $instansi->singkatan]
+        );
 
         return redirect()->back()->with('success', 'Data Instansi berhasil diperbarui!');
     }
@@ -37,7 +54,15 @@ class InstansiController extends Controller
     public function destroy($id)
     {
         $instansi = Instansi::findOrFail($id);
+        $dataLama = ['nama_instansi' => $instansi->nama_instansi, 'singkatan' => $instansi->singkatan];
         $instansi->delete();
+
+        AuditLogger::record(
+            modul: 'Master Data',
+            aksi: 'DELETE',
+            deskripsi: 'Menghapus master data instansi: ' . $dataLama['nama_instansi'] . '.',
+            dataLama: $dataLama
+        );
 
         return redirect()->back()->with('success', 'Data Instansi berhasil dihapus!');
     }

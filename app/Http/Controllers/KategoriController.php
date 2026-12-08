@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\Kategori;
+use App\Services\AuditLogger;
 use Illuminate\Http\Request;
 
 class KategoriController extends Controller
@@ -14,7 +15,14 @@ class KategoriController extends Controller
             'deskripsi'     => 'nullable|string',
         ]);
 
-        Kategori::create($request->all());
+        $kategori = Kategori::create($request->all());
+
+        AuditLogger::record(
+            modul: 'Master Data',
+            aksi: 'CREATE',
+            deskripsi: 'Menambahkan kategori pelanggaran baru: ' . $kategori->nama_kategori . '.',
+            dataBaru: ['nama_kategori' => $kategori->nama_kategori, 'deskripsi' => $kategori->deskripsi]
+        );
 
         return redirect()->back()->with('success', 'Kategori pelanggaran berhasil ditambahkan.');
     }
@@ -28,7 +36,16 @@ class KategoriController extends Controller
             'deskripsi'     => 'nullable|string',
         ]);
 
+        $dataLama = ['nama_kategori' => $kategori->nama_kategori, 'deskripsi' => $kategori->deskripsi];
         $kategori->update($request->all());
+
+        AuditLogger::record(
+            modul: 'Master Data',
+            aksi: 'UPDATE',
+            deskripsi: 'Memperbarui kategori pelanggaran: ' . $kategori->nama_kategori . '.',
+            dataLama: $dataLama,
+            dataBaru: ['nama_kategori' => $kategori->nama_kategori, 'deskripsi' => $kategori->deskripsi]
+        );
 
         return redirect()->back()->with('success', 'Kategori pelanggaran berhasil diperbarui.');
     }
@@ -42,7 +59,16 @@ class KategoriController extends Controller
             return redirect()->back()->with('error', 'Kategori tidak dapat dihapus karena masih digunakan pada data kasus.');
         }
 
+        $dataLama = ['nama_kategori' => $kategori->nama_kategori, 'deskripsi' => $kategori->deskripsi];
         $kategori->delete();
+
+        AuditLogger::record(
+            modul: 'Master Data',
+            aksi: 'DELETE',
+            deskripsi: 'Menghapus kategori pelanggaran: ' . $dataLama['nama_kategori'] . '.',
+            dataLama: $dataLama
+        );
+
         return redirect()->back()->with('success', 'Kategori pelanggaran berhasil dihapus.');
     }
 }

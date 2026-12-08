@@ -24,7 +24,7 @@
         .ttd-box { page-break-inside: avoid; margin-top: 25px; width: 100%; border-collapse: collapse; }
         .ttd-box td { border: none; }
         
-        @if($kategori == 'master_pegawai')
+        @if(in_array($kategori, ['master_pegawai', 'log_aktivitas']))
             @page { size: A4 landscape; }
         @else
             @page { size: A4 portrait; }
@@ -213,6 +213,46 @@
                 @empty
                     <tr>
                         <td colspan="5" class="center" style="font-style: italic; color: #777; padding: 15px;">Belum ada data instansi.</td>
+                    </tr>
+                @endforelse
+            </tbody>
+        </table>
+
+    @elseif($kategori == 'log_aktivitas')
+        <table class="data-table">
+            <thead>
+                <tr>
+                    <th style="width: 4%; font-size: 8px;">No</th>
+                    <th style="width: 12%; font-size: 8px;">Waktu</th>
+                    <th style="width: 15%; font-size: 8px;">Pengguna (Peran)</th>
+                    <th style="width: 11%; font-size: 8px;">Modul / Aksi</th>
+                    <th style="width: 11%; font-size: 8px;">Kode Kasus</th>
+                    <th style="width: 13%; font-size: 8px;">Transisi Status</th>
+                    <th style="width: 24%; font-size: 8px;">Deskripsi Aktivitas</th>
+                    <th style="width: 10%; font-size: 8px;">IP Address</th>
+                </tr>
+            </thead>
+            <tbody>
+                @forelse($data as $index => $d)
+                    <tr>
+                        <td class="center" style="font-size: 8.5px;">{{ $index + 1 }}</td>
+                        <td class="center" style="font-size: 8.5px; font-family: monospace;">{{ $d->created_at ? $d->created_at->format('d/m/Y H:i:s') : '-' }}</td>
+                        <td style="font-size: 8.5px;"><strong>{{ $d->nama_pengguna }}</strong><br><span style="color: #555; text-transform: uppercase;">({{ $d->peran_pengguna ?? 'sistem' }})</span></td>
+                        <td class="center" style="font-size: 8.5px;">{{ $d->modul }}<br><strong>{{ $d->aksi }}</strong></td>
+                        <td class="center" style="font-size: 8.5px; font-family: monospace; font-weight: bold;">{{ $d->kode_tiket ?? '-' }}</td>
+                        <td class="center" style="font-size: 8px; text-transform: uppercase;">
+                            @if($d->status_sebelum || $d->status_sesudah)
+                                {{ $d->status_sebelum ?? 'BARU' }} &rarr; {{ $d->status_sesudah ?? 'HAPUS' }}
+                            @else
+                                -
+                            @endif
+                        </td>
+                        <td style="font-size: 8.5px;">{{ $d->deskripsi }}</td>
+                        <td class="center" style="font-size: 8px; font-family: monospace;">{{ $d->ip_address ?? '-' }}</td>
+                    </tr>
+                @empty
+                    <tr>
+                        <td colspan="8" class="center" style="font-style: italic; color: #777; padding: 15px;">Belum ada data log aktivitas.</td>
                     </tr>
                 @endforelse
             </tbody>

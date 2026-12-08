@@ -67,6 +67,11 @@ class Pengaduan extends Model
     {
         return $this->belongsTo(Instansi::class, 'instansi_id');
     }
+
+    public function logAktivitas()
+    {
+        return $this->hasMany(LogAktivitas::class, 'pengaduan_id')->latest('created_at');
+    }
     
     // Fungsi tanggapans() sudah dihapus dari sini
 }

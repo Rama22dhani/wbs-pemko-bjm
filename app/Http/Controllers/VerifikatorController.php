@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use Illuminate\Http\Request;
 use App\Models\User;
 use App\Models\Pengaduan;
+use App\Services\AuditLogger;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Storage;
 
@@ -66,19 +67,31 @@ class VerifikatorController extends Controller
 
     public function show($id)
     {
-        $pengaduan = Pengaduan::with(['instansi', 'investigator', 'user', 'kategori'])->findOrFail($id);
+        $pengaduan = Pengaduan::with(['instansi', 'investigator', 'user', 'kategori', 'logAktivitas'])->findOrFail($id);
         return view('verifikator.detail', compact('pengaduan')); 
     }
 
     public function verifikasiKasus(Request $request, $id)
     {
         $kasus = Pengaduan::findOrFail($id);
+        $statusLama = $kasus->status;
 
         if ($request->keputusan == 'tolak') {
             $kasus->update([
                 'status' => 'ditolak',
                 'catatan_verifikator' => $request->catatan_verifikator
             ]);
+
+            AuditLogger::record(
+                modul: 'Verifikasi',
+                aksi: 'REJECT',
+                deskripsi: 'Verifikator menolak laporan kasus ' . $kasus->kode_tiket . '.',
+                pengaduan: $kasus,
+                statusSebelum: $statusLama,
+                statusSesudah: 'ditolak',
+                dataBaru: ['catatan_verifikator' => $request->catatan_verifikator]
+            );
+
             $pesan = 'Laporan kasus berhasil ditolak & ditutup!';
         } else {
             $request->validate([
@@ -92,6 +105,23 @@ class VerifikatorController extends Controller
                 'investigator_id' => $request->investigator_id,
                 'catatan_verifikator' => $request->catatan_verifikator
             ]);
+
+            $investigator = User::find($request->investigator_id);
+            AuditLogger::record(
+                modul: 'Verifikasi',
+                aksi: 'VERIFY',
+                deskripsi: 'Verifikator menyetujui kasus ' . $kasus->kode_tiket . ' (Tingkat: ' . $request->tingkat_pelanggaran . ') dan mendisposisikan ke Investigator ' . ($investigator->name ?? '-') . '.',
+                pengaduan: $kasus,
+                statusSebelum: $statusLama,
+                statusSesudah: 'investigasi',
+                dataBaru: [
+                    'tingkat_pelanggaran' => $request->tingkat_pelanggaran,
+                    'investigator_id'     => $request->investigator_id,
+                    'investigator_nama'   => $investigator->name ?? null,
+                    'catatan_verifikator' => $request->catatan_verifikator,
+                ]
+            );
+
             $pesan = 'Laporan berhasil diverifikasi & didisposisikan ke meja Investigator!';
         }
 
@@ -141,6 +171,7 @@ class VerifikatorController extends Controller
         }
 
         $kasus = Pengaduan::findOrFail($id);
+        $statusLama = $kasus->status;
 
         if ($request->hasFile('lampiran_bukti')) {
             if ($kasus->lampiran_bukti && Storage::disk('public')->exists($kasus->lampiran_bukti)) {
@@ -181,6 +212,20 @@ class VerifikatorController extends Controller
         $kasus->update(array_merge($validatedData, [
             'status' => 'selesai'
         ]));
+
+        AuditLogger::record(
+            modul: 'Tindak Lanjut',
+            aksi: 'FOLLOW_UP',
+            deskripsi: 'Verifikator menetapkan keputusan tindak lanjut kasus ' . $kasus->kode_tiket . ' (Penindak: ' . $request->pihak_penindak . ') dan menutup kasus sebagai Selesai.',
+            pengaduan: $kasus,
+            statusSebelum: $statusLama,
+            statusSesudah: 'selesai',
+            dataBaru: [
+                'pihak_penindak'        => $request->pihak_penindak,
+                'tanggal_tindak_lanjut' => $request->tanggal_tindak_lanjut,
+                'tindak_lanjut'         => $request->tindak_lanjut,
+            ]
+        );
 
         return redirect()->route('verifikator.dashboard')->with('success', 'Data Tindak Lanjut / Keputusan beserta file bukti berhasil disimpan!');
     }
