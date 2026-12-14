@@ -16,7 +16,7 @@
 
     <!-- Header -->
     <header class="h-16 bg-white/80 backdrop-blur-md shadow-sm border-b border-slate-200 flex items-center justify-between px-4 sm:px-6 lg:px-8 z-20 sticky top-0">
-        <a href="{{ route('verifikator.dashboard') }}" class="text-slate-500 hover:text-bjm-gold flex items-center gap-2 transition font-medium text-sm">
+        <a href="{{ request('from') ? route('verifikator.dashboard', ['tab' => request('from')]) : route('verifikator.dashboard') }}" class="text-slate-500 hover:text-bjm-gold flex items-center gap-2 transition font-medium text-sm">
             <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 19l-7-7m0 0l7-7m-7 7h18"></path></svg>
             Kembali ke Dashboard
         </a>
@@ -182,10 +182,23 @@
 
             <div class="flex gap-4 pt-8 mt-8 border-t border-slate-100">
                 @if($pengaduan->lampiran_bukti)
-                <a href="{{ asset('storage/' . $pengaduan->lampiran_bukti) }}" target="_blank" class="inline-flex items-center gap-2 bg-slate-800 hover:bg-slate-700 text-white font-bold px-6 py-3.5 rounded-xl text-sm transition-all shadow-lg shadow-slate-300 transform hover:scale-105 border border-slate-900">
-                    <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15.172 7l-6.586 6.586a2 2 0 102.828 2.828l6.414-6.586a4 4 0 00-5.656-5.656l-6.415 6.585a6 6 0 108.486 8.486L20.5 13"></path></svg>
-                    Lihat Berkas Bukti Awal
-                </a>
+                    @php
+                        $buktiAwalExistsInStorage = file_exists(storage_path('app/public/' . $pengaduan->lampiran_bukti));
+                        $buktiAwalExistsInUploads = file_exists(public_path('uploads/pengaduan/' . $pengaduan->lampiran_bukti));
+                        $buktiAwalUrl = $buktiAwalExistsInUploads && !$buktiAwalExistsInStorage
+                            ? asset('uploads/pengaduan/' . $pengaduan->lampiran_bukti)
+                            : asset('storage/' . $pengaduan->lampiran_bukti);
+                    @endphp
+                    @if($buktiAwalExistsInStorage || $buktiAwalExistsInUploads)
+                        <a href="{{ $buktiAwalUrl }}" target="_blank" class="inline-flex items-center gap-2 bg-slate-800 hover:bg-slate-700 text-white font-bold px-6 py-3.5 rounded-xl text-sm transition-all shadow-lg shadow-slate-300 transform hover:scale-105 border border-slate-900">
+                            <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15.172 7l-6.586 6.586a2 2 0 102.828 2.828l6.414-6.586a4 4 0 00-5.656-5.656l-6.415 6.585a6 6 0 108.486 8.486L20.5 13"></path></svg>
+                            Lihat Berkas Bukti Awal
+                        </a>
+                    @else
+                        <span class="inline-flex items-center gap-2 bg-red-50 text-red-600 border border-red-200 font-bold px-5 py-3 rounded-xl text-sm">
+                            ⚠️ Berkas Bukti Awal Tidak Ditemukan di Server
+                        </span>
+                    @endif
                 @endif
             </div>
         </div>
@@ -339,9 +352,20 @@
                 <p class="text-xs text-slate-500 uppercase font-extrabold tracking-wider mb-4 border-b border-slate-100 pb-3 flex items-center gap-2"><span class="bg-slate-200 text-slate-600 px-2 py-0.5 rounded">3</span> Arsip Bukti Terlampir</p>
                 <div class="flex flex-wrap gap-4">
                     @if($pengaduan->lampiran_bukti)
-                    <a href="{{ asset('storage/' . $pengaduan->lampiran_bukti) }}" target="_blank" class="inline-flex items-center gap-2 bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 font-bold px-5 py-2.5 rounded-xl text-[13px] transition-all shadow-sm hover:shadow-md">
-                        📎 Bukti Awal Laporan
-                    </a>
+                        @php
+                            $arsipBuktiAwalUrl = file_exists(public_path('uploads/pengaduan/' . $pengaduan->lampiran_bukti)) && !file_exists(storage_path('app/public/' . $pengaduan->lampiran_bukti))
+                                ? asset('uploads/pengaduan/' . $pengaduan->lampiran_bukti)
+                                : asset('storage/' . $pengaduan->lampiran_bukti);
+                        @endphp
+                        @if(file_exists(storage_path('app/public/' . $pengaduan->lampiran_bukti)) || file_exists(public_path('uploads/pengaduan/' . $pengaduan->lampiran_bukti)))
+                            <a href="{{ $arsipBuktiAwalUrl }}" target="_blank" class="inline-flex items-center gap-2 bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 font-bold px-5 py-2.5 rounded-xl text-[13px] transition-all shadow-sm hover:shadow-md">
+                                📎 Bukti Awal Laporan
+                            </a>
+                        @else
+                            <span class="inline-flex items-center gap-2 bg-red-50 text-red-600 border border-red-200 font-medium px-5 py-2.5 rounded-xl text-[13px]">
+                                ⚠️ Berkas Bukti Awal Hilang
+                            </span>
+                        @endif
                     @else
                     <span class="inline-flex items-center gap-2 bg-slate-50 text-slate-400 border border-slate-200 font-medium px-5 py-2.5 rounded-xl text-[13px]">
                         ❌ Tidak ada Bukti Awal

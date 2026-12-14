@@ -33,7 +33,7 @@ class UserSeeder extends Seeder
         // 3. INVESTIGATOR 2 (Pahmi)
         User::create([
             'name' => 'Pahmi Investigator',
-            'email' => 'pahmi@mpdpp.banjarmasinkota.go.id',
+            'email' => 'pahmi@mpdpp.banjarmasinkota.go.id', 
             'peran' => 'investigator',
             'password' => Hash::make('password'),
         ]);

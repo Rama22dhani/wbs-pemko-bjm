@@ -110,13 +110,20 @@ class PengaduanController extends Controller
 
     public function indexInvestigator()
     {
-        $kasusSaya = Pengaduan::where('status', 'investigasi')
+        $kasusSaya = Pengaduan::with(['instansi', 'user'])
+                            ->where('status', 'investigasi')
                             ->where('investigator_id', Auth::id())
-                            ->whereNull('kesimpulan') 
+                            ->whereNull('kesimpulan')
                             ->orderBy('created_at', 'desc')
                             ->get();
 
-        return view('investigator.dashboard', compact('kasusSaya'));
+        $riwayatInvestigasi = Pengaduan::with(['instansi', 'user'])
+                            ->where('investigator_id', Auth::id())
+                            ->whereNotNull('kesimpulan')
+                            ->orderBy('updated_at', 'desc')
+                            ->get();
+
+        return view('investigator.dashboard', compact('kasusSaya', 'riwayatInvestigasi'));
     }
 
     public function showInvestigator($id)

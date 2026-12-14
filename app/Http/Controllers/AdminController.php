@@ -8,6 +8,7 @@ use App\Models\Pegawai;
 use App\Models\Pengaduan;
 use App\Models\LogAktivitas;
 use App\Services\AuditLogger;
+use App\Services\LaporanAnalitikService;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Storage;
@@ -18,7 +19,7 @@ use Maatwebsite\Excel\Facades\Excel;
 
 class AdminController extends Controller
 {
-    public function index()
+    public function index(Request $request)
     {
         // 1. DATA AKSES (Sebelumnya bernama Data Pegawai)
         $dataPegawai = User::whereIn('peran', ['admin', 'investigator', 'verifikator'])->latest()->get();
@@ -77,6 +78,19 @@ class AdminController extends Controller
         // 12. DATA LOG AKTIVITAS (JEJAK AUDIT)
         $dataLogAktivitas = LogAktivitas::with(['user', 'pengaduan'])->latest('created_at')->limit(500)->get();
 
+        // 13. LAPORAN ANALITIK & KINERJA PERIODIK
+        $analitikService = new LaporanAnalitikService();
+        $daftarTahunLaporan = $analitikService->getAvailableYears();
+        $tahunLaporan = (int) $request->input('tahun_laporan', $daftarTahunLaporan[0] ?? now()->year);
+        if (!in_array($tahunLaporan, $daftarTahunLaporan, true)) {
+            $tahunLaporan = $daftarTahunLaporan[0] ?? (int) now()->year;
+        }
+
+        $rekapKategoriBulanan = $analitikService->rekapKategoriPerBulan($tahunLaporan);
+        $rekapWaktuTriwulan = $analitikService->rekapWaktuPenyelesaianPerInstansiTriwulan($tahunLaporan);
+        $rekapPersentaseSemester = $analitikService->rekapPersentaseSelesaiPerSemester($tahunLaporan);
+        $grafikBeranda = $analitikService->dataGrafikBeranda();
+
         return view('admin.dashboard', compact(
             'dataPegawai', 
             'dataMasterPegawai', 
@@ -90,7 +104,13 @@ class AdminController extends Controller
             'dataInfoTambahan',
             'kategoris',
             'instansis',
-            'dataLogAktivitas'
+            'dataLogAktivitas',
+            'daftarTahunLaporan',
+            'tahunLaporan',
+            'rekapKategoriBulanan',
+            'rekapWaktuTriwulan',
+            'rekapPersentaseSemester',
+            'grafikBeranda'
         ));
     }
 
@@ -107,7 +127,7 @@ class AdminController extends Controller
         $pengaduan = Pengaduan::with(['instansi', 'investigator'])->findOrFail($id);
 
         if (empty($pengaduan->kesimpulan)) {
-            return redirect()->route('admin.dashboard')->with('error', 'Kasus ini belum memiliki Kertas Kerja / Kesimpulan dari tim Investigator!');
+            return redirect()->route('admin.dashboard', ['tab' => 'tindaklanjut'])->with('error', 'Kasus ini belum memiliki Kertas Kerja / Kesimpulan dari tim Investigator!');
         }
 
         $instansis = \App\Models\Instansi::orderBy('nama_instansi', 'asc')->get();
@@ -201,7 +221,7 @@ class AdminController extends Controller
             dataBaru: $kasus->only(['pihak_penindak', 'tanggal_tindak_lanjut', 'tindak_lanjut', 'status'])
         );
 
-        return redirect()->route('admin.dashboard')->with('success', 'Data Tindak Lanjut / Keputusan beserta file bukti berhasil disimpan!');
+        return redirect()->route('admin.dashboard', ['tab' => 'tindaklanjut'])->with('success', 'Data Tindak Lanjut / Keputusan beserta file bukti berhasil disimpan!');
     }
 
     // CRUD MASTER DATA PEGAWAI
@@ -863,10 +883,16 @@ class AdminController extends Controller
     }
 
     // FUNGSI CETAK REKAPITULASI
-    public function cetakRekap($kategori)
+    public function cetakRekap(Request $request, $kategori)
     {
         $title = "";
         $data = [];
+        $tahun = (int) $request->input('tahun', now()->year);
+        if ($tahun < 2000 || $tahun > 2100) {
+            $tahun = (int) now()->year;
+        }
+        $analitik = null;
+        $analitikService = new LaporanAnalitikService();
 
         switch ($kategori) {
             case 'kasus':
@@ -880,7 +906,7 @@ class AdminController extends Controller
                 break;
             case 'tindaklanjut':
                 $title = "LAPORAN REKAPITULASI DATA TINDAK LANJUT";
-                $data = Pengaduan::whereNotNull('tindak_lanjut')->latest()->get();
+                $data = Pengaduan::with(['instansi', 'investigator'])->whereNotNull('tindak_lanjut')->latest()->get();
                 break;
             case 'bukti':
                 $title = "LAPORAN REKAPITULASI ARSIP LAMPIRAN BUKTI";
@@ -919,6 +945,18 @@ class AdminController extends Controller
                 $title = "LAPORAN JEJAK AUDIT & LOG AKTIVITAS PENGGUNA";
                 $data = LogAktivitas::with(['user', 'pengaduan'])->latest('created_at')->limit(500)->get();
                 break;
+            case 'rekap_kategori_bulanan':
+                $title = "LAPORAN REKAPITULASI PENGADUAN PER KATEGORI PER BULAN (TAHUN {$tahun})";
+                $analitik = $analitikService->rekapKategoriPerBulan($tahun);
+                break;
+            case 'rekap_waktu_triwulan':
+                $title = "LAPORAN RATA-RATA WAKTU PENYELESAIAN KASUS PER INSTANSI PER TRIWULAN (TAHUN {$tahun})";
+                $analitik = $analitikService->rekapWaktuPenyelesaianPerInstansiTriwulan($tahun);
+                break;
+            case 'rekap_persentase_semester':
+                $title = "LAPORAN PERSENTASE KASUS SELESAI PER SEMESTER (TAHUN {$tahun})";
+                $analitik = $analitikService->rekapPersentaseSelesaiPerSemester($tahun);
+                break;
 
             default:
                 return redirect()->back()->with('error', 'Kategori rekapitulasi tidak valid!');
@@ -927,10 +965,10 @@ class AdminController extends Controller
         AuditLogger::record(
             modul: 'Laporan',
             aksi: 'EXPORT',
-            deskripsi: 'Admin mencetak laporan rekapitulasi PDF kategori: ' . strtoupper($kategori) . '.'
+            deskripsi: 'Admin mencetak laporan rekapitulasi PDF kategori: ' . strtoupper($kategori) . (in_array($kategori, ['rekap_kategori_bulanan', 'rekap_waktu_triwulan', 'rekap_persentase_semester']) ? " (Tahun {$tahun})" : '') . '.'
         );
 
-        $pdf = Pdf::loadView('admin.pdf_rekap', compact('data', 'title', 'kategori'));
+        $pdf = Pdf::loadView('admin.pdf_rekap', compact('data', 'title', 'kategori', 'tahun', 'analitik'));
         
         return $pdf->stream('Rekap_' . $kategori . '_' . date('Ymd') . '.pdf', ['Attachment' => false]);
     }

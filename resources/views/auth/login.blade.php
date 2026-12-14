@@ -110,5 +110,9 @@
             </form>
         </div>
     </div>
+    <script>
+        sessionStorage.removeItem('wbs_admin_active_tab');
+        sessionStorage.removeItem('wbs_verifikator_active_tab');
+    </script>
 </body>
 </html>

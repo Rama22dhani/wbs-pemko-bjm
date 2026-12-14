@@ -11,6 +11,8 @@
     <script src="https://cdn.tailwindcss.com"></script>
     <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.x.x/dist/cdn.min.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
+    <style>[x-cloak] { display: none !important; }</style>
 
     <script>
         tailwind.config = {
@@ -27,15 +29,196 @@
         };
 
 
+        // Helper Grafik Beranda (Chart.js)
+        function berandaChartsManager(payload, trendCanvasId, statusCanvasId) {
+            let trendChart = null;
+            let statusChart = null;
+
+            return {
+                selectedYear: String(payload.default_tahun),
+                daftarTahun: payload.daftar_tahun || [],
+                bulanLabels: payload.bulan_labels || [],
+                trenPerTahun: payload.tren_per_tahun || {},
+                distribusi: payload.distribusi || [],
+                totalSemua: (payload.kpi && payload.kpi.total) ? payload.kpi.total : 0,
+                get totalTahunMasuk() {
+                    const bucket = this.trenPerTahun[this.selectedYear];
+                    return bucket ? bucket.masuk.reduce((a, b) => a + b, 0) : 0;
+                },
+                get totalTahunSelesai() {
+                    const bucket = this.trenPerTahun[this.selectedYear];
+                    return bucket ? bucket.selesai.reduce((a, b) => a + b, 0) : 0;
+                },
+                initCharts() {
+                    this.$nextTick(() => {
+                        this.renderTrendChart();
+                        this.renderStatusChart();
+                    });
+                },
+                renderTrendChart() {
+                    const canvas = document.getElementById(trendCanvasId);
+                    if (!canvas || typeof Chart === 'undefined') return;
+                    const bucket = this.trenPerTahun[this.selectedYear] || {
+                        masuk: Array(12).fill(0),
+                        selesai: Array(12).fill(0)
+                    };
+
+                    if (trendChart) {
+                        trendChart.data.datasets[0].data = bucket.masuk;
+                        trendChart.data.datasets[1].data = bucket.selesai;
+                        trendChart.update();
+                        return;
+                    }
+
+                    const ctx = canvas.getContext('2d');
+                    trendChart = new Chart(ctx, {
+                        type: 'line',
+                        data: {
+                            labels: this.bulanLabels,
+                            datasets: [
+                                {
+                                    label: 'Pengaduan Masuk',
+                                    data: bucket.masuk,
+                                    borderColor: '#d97706',
+                                    backgroundColor: 'rgba(217, 119, 6, 0.14)',
+                                    borderWidth: 2.5,
+                                    pointRadius: 3.5,
+                                    pointHoverRadius: 5,
+                                    pointBackgroundColor: '#d97706',
+                                    fill: true,
+                                    tension: 0.35
+                                },
+                                {
+                                    label: 'Kasus Selesai',
+                                    data: bucket.selesai,
+                                    borderColor: '#10b981',
+                                    backgroundColor: 'rgba(16, 185, 129, 0.10)',
+                                    borderWidth: 2.5,
+                                    pointRadius: 3.5,
+                                    pointHoverRadius: 5,
+                                    pointBackgroundColor: '#10b981',
+                                    fill: true,
+                                    tension: 0.35
+                                }
+                            ]
+                        },
+                        options: {
+                            responsive: true,
+                            maintainAspectRatio: false,
+                            interaction: { mode: 'index', intersect: false },
+                            plugins: {
+                                legend: {
+                                    position: 'bottom',
+                                    labels: { usePointStyle: true, boxWidth: 8, font: { size: 11, family: 'Inter' } }
+                                },
+                                tooltip: {
+                                    backgroundColor: '#0f172a',
+                                    titleFont: { size: 12, family: 'Inter' },
+                                    bodyFont: { size: 11, family: 'Inter' },
+                                    padding: 10,
+                                    cornerRadius: 8
+                                }
+                            },
+                            scales: {
+                                y: {
+                                    beginAtZero: true,
+                                    ticks: { precision: 0, stepSize: 1, font: { size: 11 } },
+                                    grid: { color: '#f1f5f9' }
+                                },
+                                x: {
+                                    ticks: { font: { size: 11 } },
+                                    grid: { display: false }
+                                }
+                            }
+                        }
+                    });
+                },
+                renderStatusChart() {
+                    const canvas = document.getElementById(statusCanvasId);
+                    if (!canvas || typeof Chart === 'undefined') return;
+                    if (statusChart) {
+                        statusChart.resize();
+                        return;
+                    }
+
+                    const hasData = this.totalSemua > 0;
+                    const labels = hasData ? this.distribusi.map(d => d.label) : ['Belum Ada Data'];
+                    const values = hasData ? this.distribusi.map(d => d.count) : [1];
+                    const colors = hasData ? this.distribusi.map(d => d.color) : ['#e2e8f0'];
+
+                    statusChart = new Chart(canvas.getContext('2d'), {
+                        type: 'doughnut',
+                        data: {
+                            labels: labels,
+                            datasets: [{
+                                data: values,
+                                backgroundColor: colors,
+                                borderWidth: 2,
+                                borderColor: '#ffffff',
+                                hoverOffset: hasData ? 5 : 0
+                            }]
+                        },
+                        options: {
+                            responsive: true,
+                            maintainAspectRatio: false,
+                            cutout: '66%',
+                            plugins: {
+                                legend: { display: false },
+                                tooltip: {
+                                    enabled: hasData,
+                                    backgroundColor: '#0f172a',
+                                    padding: 10,
+                                    cornerRadius: 8,
+                                    callbacks: {
+                                        label: (ctx) => {
+                                            const item = this.distribusi[ctx.dataIndex];
+                                            return ` ${item.label}: ${item.count} kasus (${item.persen}%)`;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    });
+                },
+                onYearChange() {
+                    this.renderTrendChart();
+                },
+                resizeCharts() {
+                    this.$nextTick(() => {
+                        if (!trendChart || !statusChart) {
+                            this.renderTrendChart();
+                            this.renderStatusChart();
+                        } else {
+                            trendChart.resize();
+                            statusChart.resize();
+                        }
+                    });
+                }
+            };
+        }
+
         // Helper DataTables Client-Side Manager
         function tableManager(tableId, totalRows) {
             return {
                 tableId: tableId,
                 search: '',
+                filterStatus: '',
+                filterTingkat: '',
+                filterTanggalDari: '',
+                filterTanggalSampai: '',
                 perPage: 10,
                 currentPage: 1,
                 totalItems: totalRows,
                 filteredCount: totalRows,
+                get hasActiveFilter() {
+                    return Boolean(
+                        this.search.trim() ||
+                        this.filterStatus ||
+                        this.filterTingkat ||
+                        this.filterTanggalDari ||
+                        this.filterTanggalSampai
+                    );
+                },
                 get totalPages() { return Math.ceil(this.filteredCount / this.perPage) || 1; },
                 get startIndex() {
                     if (this.filteredCount === 0) return 0;
@@ -43,23 +226,50 @@
                 },
                 get endIndex() { return Math.min(this.currentPage * this.perPage, this.filteredCount); },
                 initTable() { this.updateTable(); },
+                resetFilters() {
+                    this.search = '';
+                    this.filterStatus = '';
+                    this.filterTingkat = '';
+                    this.filterTanggalDari = '';
+                    this.filterTanggalSampai = '';
+                    this.currentPage = 1;
+                    this.updateTable();
+                },
                 updateTable() {
                     const table = document.getElementById(this.tableId);
                     if (!table) return;
                     const rows = Array.from(table.querySelectorAll('tbody tr[data-row="true"]'));
                     const s = this.search.toLowerCase().trim();
+                    const status = this.filterStatus.toLowerCase();
+                    const tingkat = this.filterTingkat.toLowerCase();
+                    const tglDari = this.filterTanggalDari;
+                    const tglSampai = this.filterTanggalSampai;
 
                     let matchedRows = [];
                     rows.forEach(row => {
                         const text = row.innerText.toLowerCase();
-                        if (!s || text.includes(s)) { matchedRows.push(row); } else { row.style.display = 'none'; }
+                        const rStatus = (row.dataset.status || '').toLowerCase();
+                        const rTingkat = (row.dataset.tingkat || '').toLowerCase();
+                        const rTanggal = row.dataset.tanggal || '';
+
+                        const okSearch = !s || text.includes(s);
+                        const okStatus = !status || rStatus === status;
+                        const okTingkat = !tingkat || rTingkat === tingkat;
+                        const okDari = !tglDari || (rTanggal && rTanggal >= tglDari);
+                        const okSampai = !tglSampai || (rTanggal && rTanggal <= tglSampai);
+
+                        if (okSearch && okStatus && okTingkat && okDari && okSampai) {
+                            matchedRows.push(row);
+                        } else {
+                            row.style.display = 'none';
+                        }
                     });
 
                     this.filteredCount = matchedRows.length;
                     if (this.currentPage > this.totalPages) { this.currentPage = this.totalPages || 1; }
                     if (this.currentPage < 1) this.currentPage = 1;
 
-                    const start = (this.currentPage - 1) * this.perPage;
+                    const start = (this.currentPage - 1) * parseInt(this.perPage);
                     const end = start + parseInt(this.perPage);
 
                     matchedRows.forEach((row, idx) => {
@@ -69,6 +279,11 @@
                             if (noCell) noCell.textContent = (idx + 1);
                         } else { row.style.display = 'none'; }
                     });
+
+                    const emptyRow = table.querySelector('.row-empty-search');
+                    if (emptyRow) {
+                        emptyRow.style.display = (matchedRows.length === 0 && this.totalItems > 0) ? '' : 'none';
+                    }
                 },
                 nextPage() { if (this.currentPage < this.totalPages) { this.currentPage++; this.updateTable(); } },
                 prevPage() { if (this.currentPage > 1) { this.currentPage--; this.updateTable(); } },
@@ -191,9 +406,66 @@
                 }
             };
         }
+
+        // Helper Persistensi Tab Aktif Admin (URL Query ?tab=... + fallback sessionStorage)
+        const ADMIN_TAB_STORAGE_KEY = 'wbs_admin_active_tab';
+        const ADMIN_VALID_TABS = [
+            'beranda', 'pegawai', 'pengguna', 'master_pegawai', 'instansi',
+            'kategori', 'kasus', 'investigasi', 'tindaklanjut', 'bukti',
+            'log_aktivitas', 'laporan'
+        ];
+
+        function resolveInitialAdminTab() {
+            const params = new URLSearchParams(window.location.search);
+            const urlTab = params.get('tab');
+            if (urlTab && ADMIN_VALID_TABS.includes(urlTab)) {
+                sessionStorage.setItem(ADMIN_TAB_STORAGE_KEY, urlTab);
+                return urlTab;
+            }
+            const savedTab = sessionStorage.getItem(ADMIN_TAB_STORAGE_KEY);
+            if (savedTab && ADMIN_VALID_TABS.includes(savedTab)) {
+                return savedTab;
+            }
+            return 'beranda';
+        }
+
+        function adminDashboardState() {
+            return {
+                tab: resolveInitialAdminTab(),
+                sidebarOpen: false,
+                init() {
+                    this.syncUrl(this.tab);
+                    window.addEventListener('popstate', () => {
+                        const params = new URLSearchParams(window.location.search);
+                        const t = params.get('tab');
+                        this.tab = (t && ADMIN_VALID_TABS.includes(t)) ? t : 'beranda';
+                        sessionStorage.setItem(ADMIN_TAB_STORAGE_KEY, this.tab);
+                    });
+                },
+                setTab(target) {
+                    if (!ADMIN_VALID_TABS.includes(target)) return;
+                    this.tab = target;
+                    this.sidebarOpen = false;
+                    sessionStorage.setItem(ADMIN_TAB_STORAGE_KEY, target);
+                    this.syncUrl(target);
+                },
+                syncUrl(target) {
+                    const url = new URL(window.location.href);
+                    if (target === 'beranda') {
+                        url.searchParams.delete('tab');
+                    } else {
+                        url.searchParams.set('tab', target);
+                    }
+                    window.history.replaceState({}, '', url.toString());
+                },
+                clearTabSession() {
+                    sessionStorage.removeItem(ADMIN_TAB_STORAGE_KEY);
+                }
+            };
+        }
     </script>
 </head>
-<body class="bg-slate-50 font-sans text-slate-800 antialiased" x-data="{ tab: 'beranda', sidebarOpen: false }">
+<body class="bg-slate-50 font-sans text-slate-800 antialiased" x-data="adminDashboardState()">
 
     <div x-show="sidebarOpen" @click="sidebarOpen = false" class="fixed inset-0 bg-slate-900/50 z-40 lg:hidden" style="display: none;"></div>
 
@@ -210,57 +482,57 @@
         <div class="flex-1 overflow-y-auto py-5 px-3 space-y-1">
             
             <p class="px-3 text-xs font-semibold text-slate-500 uppercase tracking-wider mb-2 mt-4">Menu Utama</p>
-            <button @click="tab = 'beranda'; sidebarOpen = false" :class="tab === 'beranda' ? 'bg-bjm-gold/10 text-bjm-gold border-l-4 border-bjm-gold' : 'hover:bg-slate-800 hover:text-white border-l-4 border-transparent'" class="w-full flex items-center gap-3 px-3 py-2.5 rounded-r-lg text-sm font-medium transition-colors">
+            <button @click="setTab('beranda')" :class="tab === 'beranda' ? 'bg-bjm-gold/10 text-bjm-gold border-l-4 border-bjm-gold' : 'hover:bg-slate-800 hover:text-white border-l-4 border-transparent'" class="w-full flex items-center gap-3 px-3 py-2.5 rounded-r-lg text-sm font-medium transition-colors">
                 <svg class="w-5 h-5 opacity-75" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 001 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-6 0a1 1 0 001-1v-4a1 1 0 011-1h2a1 1 0 011 1v4a1 1 0 001 1m-6 0h6"></path></svg>
                 Beranda Admin
             </button>
 
             <p class="px-3 text-xs font-semibold text-slate-500 uppercase tracking-wider mb-2 mt-6">Master Data</p>
-            <button @click="tab = 'pegawai'; sidebarOpen = false" :class="tab === 'pegawai' ? 'bg-bjm-gold/10 text-bjm-gold border-l-4 border-bjm-gold' : 'hover:bg-slate-800 hover:text-white border-l-4 border-transparent'" class="w-full flex items-center gap-3 px-3 py-2.5 rounded-r-lg text-sm font-medium transition-colors">
+            <button @click="setTab('pegawai')" :class="tab === 'pegawai' ? 'bg-bjm-gold/10 text-bjm-gold border-l-4 border-bjm-gold' : 'hover:bg-slate-800 hover:text-white border-l-4 border-transparent'" class="w-full flex items-center gap-3 px-3 py-2.5 rounded-r-lg text-sm font-medium transition-colors">
                 <svg class="w-5 h-5 opacity-75" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 13.255A23.931 23.931 0 0112 15c-3.183 0-6.22-.62-9-1.745M16 6V4a2 2 0 00-2-2h-4a2 2 0 00-2 2v2m4 6h.01M5 20h14a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z"></path></svg>
                 Data Akses (Akun)
             </button>
-            <button @click="tab = 'pengguna'; sidebarOpen = false" :class="tab === 'pengguna' ? 'bg-bjm-gold/10 text-bjm-gold border-l-4 border-bjm-gold' : 'hover:bg-slate-800 hover:text-white border-l-4 border-transparent'" class="w-full flex items-center gap-3 px-3 py-2.5 rounded-r-lg text-sm font-medium transition-colors">
+            <button @click="setTab('pengguna')" :class="tab === 'pengguna' ? 'bg-bjm-gold/10 text-bjm-gold border-l-4 border-bjm-gold' : 'hover:bg-slate-800 hover:text-white border-l-4 border-transparent'" class="w-full flex items-center gap-3 px-3 py-2.5 rounded-r-lg text-sm font-medium transition-colors">
                 <svg class="w-5 h-5 opacity-75" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0zm6 3a2 2 0 11-4 0 2 2 0 014 0zM7 10a2 2 0 11-4 0 2 2 0 014 0z"></path></svg>
                 Data Pelapor
             </button>
-            <button @click="tab = 'master_pegawai'; sidebarOpen = false" :class="tab === 'master_pegawai' ? 'bg-bjm-gold/10 text-bjm-gold border-l-4 border-bjm-gold' : 'hover:bg-slate-800 hover:text-white border-l-4 border-transparent'" class="w-full flex items-center gap-3 px-3 py-2.5 rounded-r-lg text-sm font-medium transition-colors">
+            <button @click="setTab('master_pegawai')" :class="tab === 'master_pegawai' ? 'bg-bjm-gold/10 text-bjm-gold border-l-4 border-bjm-gold' : 'hover:bg-slate-800 hover:text-white border-l-4 border-transparent'" class="w-full flex items-center gap-3 px-3 py-2.5 rounded-r-lg text-sm font-medium transition-colors">
                 <svg class="w-5 h-5 opacity-75" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 6H5a2 2 0 00-2 2v9a2 2 0 002 2h14a2 2 0 002-2V8a2 2 0 00-2-2h-5m-4 0V5a2 2 0 114 0v1m-4 0a2 2 0 104 0m-5 8a2 2 0 100-4 2 2 0 000 4zm0 0c1.306 0 2.417.835 2.83 2M9 14a3.001 3.001 0 00-2.83 2M15 11h3m-3 4h2"></path></svg>
                 Data Pegawai
             </button>
-            <button @click="tab = 'instansi'; sidebarOpen = false" :class="tab === 'instansi' ? 'bg-bjm-gold/10 text-bjm-gold border-l-4 border-bjm-gold' : 'hover:bg-slate-800 hover:text-white border-l-4 border-transparent'" class="w-full flex items-center gap-3 px-3 py-2.5 rounded-r-lg text-sm font-medium transition-colors">
+            <button @click="setTab('instansi')" :class="tab === 'instansi' ? 'bg-bjm-gold/10 text-bjm-gold border-l-4 border-bjm-gold' : 'hover:bg-slate-800 hover:text-white border-l-4 border-transparent'" class="w-full flex items-center gap-3 px-3 py-2.5 rounded-r-lg text-sm font-medium transition-colors">
                 <svg class="w-5 h-5 opacity-75" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16m14 0h2m-2 0h-5m-9 0H3m2 0h5M9 7h1m-1 4h1m4-4h1m-1 4h1m-5 10v-5a1 1 0 011-1h2a1 1 0 011 1v5m-4 0h4"></path></svg>
                 Data Instansi
             </button>
-            <button @click="tab = 'kategori'; sidebarOpen = false" :class="tab === 'kategori' ? 'bg-bjm-gold/10 text-bjm-gold border-l-4 border-bjm-gold' : 'hover:bg-slate-800 hover:text-white border-l-4 border-transparent'" class="w-full flex items-center gap-3 px-3 py-2.5 rounded-r-lg text-sm font-medium transition-colors">
+            <button @click="setTab('kategori')" :class="tab === 'kategori' ? 'bg-bjm-gold/10 text-bjm-gold border-l-4 border-bjm-gold' : 'hover:bg-slate-800 hover:text-white border-l-4 border-transparent'" class="w-full flex items-center gap-3 px-3 py-2.5 rounded-r-lg text-sm font-medium transition-colors">
                 <svg class="w-5 h-5 opacity-75" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M7 7h.01M7 3h5c.512 0 1.024.195 1.414.586l7 7a2 2 0 010 2.828l-7 7a2 2 0 01-2.828 0l-7-7A1.994 1.994 0 013 12V7a4 4 0 014-4z"></path></svg>
                 Data Kategori
             </button>
 
             <p class="px-3 text-xs font-semibold text-slate-500 uppercase tracking-wider mb-2 mt-6">Data Layanan Pengaduan</p>
-            <button @click="tab = 'kasus'; sidebarOpen = false" :class="tab === 'kasus' ? 'bg-bjm-gold/10 text-bjm-gold border-l-4 border-bjm-gold' : 'hover:bg-slate-800 hover:text-white border-l-4 border-transparent'" class="w-full flex items-center gap-3 px-3 py-2.5 rounded-r-lg text-sm font-medium transition-colors">
+            <button @click="setTab('kasus')" :class="tab === 'kasus' ? 'bg-bjm-gold/10 text-bjm-gold border-l-4 border-bjm-gold' : 'hover:bg-slate-800 hover:text-white border-l-4 border-transparent'" class="w-full flex items-center gap-3 px-3 py-2.5 rounded-r-lg text-sm font-medium transition-colors">
                 <svg class="w-5 h-5 opacity-75" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"></path></svg>
                 Data Kasus
             </button>
-            <button @click="tab = 'investigasi'; sidebarOpen = false" :class="tab === 'investigasi' ? 'bg-bjm-gold/10 text-bjm-gold border-l-4 border-bjm-gold' : 'hover:bg-slate-800 hover:text-white border-l-4 border-transparent'" class="w-full flex items-center gap-3 px-3 py-2.5 rounded-r-lg text-sm font-medium transition-colors">
+            <button @click="setTab('investigasi')" :class="tab === 'investigasi' ? 'bg-bjm-gold/10 text-bjm-gold border-l-4 border-bjm-gold' : 'hover:bg-slate-800 hover:text-white border-l-4 border-transparent'" class="w-full flex items-center gap-3 px-3 py-2.5 rounded-r-lg text-sm font-medium transition-colors">
                 <svg class="w-5 h-5 opacity-75" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"></path></svg>
                 Data Investigasi
             </button>
-            <button @click="tab = 'tindaklanjut'; sidebarOpen = false" :class="tab === 'tindaklanjut' ? 'bg-bjm-gold/10 text-bjm-gold border-l-4 border-bjm-gold' : 'hover:bg-slate-800 hover:text-white border-l-4 border-transparent'" class="w-full flex items-center gap-3 px-3 py-2.5 rounded-r-lg text-sm font-medium transition-colors">
+            <button @click="setTab('tindaklanjut')" :class="tab === 'tindaklanjut' ? 'bg-bjm-gold/10 text-bjm-gold border-l-4 border-bjm-gold' : 'hover:bg-slate-800 hover:text-white border-l-4 border-transparent'" class="w-full flex items-center gap-3 px-3 py-2.5 rounded-r-lg text-sm font-medium transition-colors">
                 <svg class="w-5 h-5 opacity-75" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 012-2h2a2 2 0 012 2m-6 9l2 2 4-4"></path></svg>
                 Data Tindak Lanjut
             </button>
-            <button @click="tab = 'bukti'; sidebarOpen = false" :class="tab === 'bukti' ? 'bg-bjm-gold/10 text-bjm-gold border-l-4 border-bjm-gold' : 'hover:bg-slate-800 hover:text-white border-l-4 border-transparent'" class="w-full flex items-center gap-3 px-3 py-2.5 rounded-r-lg text-sm font-medium transition-colors">
+            <button @click="setTab('bukti')" :class="tab === 'bukti' ? 'bg-bjm-gold/10 text-bjm-gold border-l-4 border-bjm-gold' : 'hover:bg-slate-800 hover:text-white border-l-4 border-transparent'" class="w-full flex items-center gap-3 px-3 py-2.5 rounded-r-lg text-sm font-medium transition-colors">
                 <svg class="w-5 h-5 opacity-75" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15.172 7l-6.586 6.586a2 2 0 102.828 2.828l6.414-6.586a4 4 0 00-5.656-5.656l-6.415 6.585a6 6 0 108.486 8.486L20.5 13"></path></svg>
                 Data Bukti
             </button>
 
             <p class="px-3 text-xs font-semibold text-slate-500 uppercase tracking-wider mb-2 mt-6">Laporan & Audit</p>
-            <button @click="tab = 'log_aktivitas'; sidebarOpen = false" :class="tab === 'log_aktivitas' ? 'bg-bjm-gold/10 text-bjm-gold border-l-4 border-bjm-gold' : 'hover:bg-slate-800 hover:text-white border-l-4 border-transparent'" class="w-full flex items-center gap-3 px-3 py-2.5 rounded-r-lg text-sm font-medium transition-colors">
+            <button @click="setTab('log_aktivitas')" :class="tab === 'log_aktivitas' ? 'bg-bjm-gold/10 text-bjm-gold border-l-4 border-bjm-gold' : 'hover:bg-slate-800 hover:text-white border-l-4 border-transparent'" class="w-full flex items-center gap-3 px-3 py-2.5 rounded-r-lg text-sm font-medium transition-colors">
                 <svg class="w-5 h-5 opacity-75" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg>
                 Log Aktivitas
             </button>
-            <button @click="tab = 'laporan'; sidebarOpen = false" :class="tab === 'laporan' ? 'bg-bjm-gold/10 text-bjm-gold border-l-4 border-bjm-gold' : 'hover:bg-slate-800 hover:text-white border-l-4 border-transparent'" class="w-full flex items-center gap-3 px-3 py-2.5 rounded-r-lg text-sm font-medium transition-colors">
+            <button @click="setTab('laporan')" :class="tab === 'laporan' ? 'bg-bjm-gold/10 text-bjm-gold border-l-4 border-bjm-gold' : 'hover:bg-slate-800 hover:text-white border-l-4 border-transparent'" class="w-full flex items-center gap-3 px-3 py-2.5 rounded-r-lg text-sm font-medium transition-colors">
                 <svg class="w-5 h-5 opacity-75" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 17v-2m3 2v-4m3 4v-6m2 10H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"></path></svg>
                 Cetak Rekapitulasi
             </button>
@@ -289,7 +561,7 @@
                 <div class="w-8 h-8 rounded-full bg-slate-900 text-amber-400 border border-amber-500/40 flex items-center justify-center font-bold text-xs shadow-sm">
                     {{ strtoupper(substr(Auth::user()->name, 0, 1)) }}
                 </div>
-                <form method="POST" action="{{ route('logout') }}" class="m-0">
+                <form method="POST" action="{{ route('logout') }}" @submit="clearTabSession()" class="m-0">
                     @csrf
                     <button type="submit" class="bg-slate-100 hover:bg-red-50 text-slate-500 hover:text-red-600 p-1.5 rounded-lg transition-all" title="Keluar dari Admin">
                         <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1"></path></svg>
@@ -337,7 +609,7 @@
                     <div class="flex justify-between items-start mb-2">
                         <div>
                             <p class="text-xs font-bold text-slate-500 uppercase tracking-wider mb-1">Total Kasus</p>
-                            <h3 class="text-2xl sm:text-3xl font-black text-slate-800">{{ $dataKasus->count() }}</h3>
+                            <h3 class="text-2xl sm:text-3xl font-black text-slate-800">{{ $grafikBeranda['kpi']['total'] }}</h3>
                         </div>
                         <div class="p-3 bg-slate-100 text-slate-600 rounded-lg shrink-0">
                             <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"></path></svg>
@@ -349,7 +621,7 @@
                     <div class="flex justify-between items-start mb-2">
                         <div>
                             <p class="text-xs font-bold text-amber-600 uppercase tracking-wider mb-1">Verifikasi</p>
-                            <h3 class="text-2xl sm:text-3xl font-black text-slate-800">{{ $dataKasus->where('status', 'masuk')->count() }}</h3>
+                            <h3 class="text-2xl sm:text-3xl font-black text-slate-800">{{ $grafikBeranda['kpi']['masuk'] }}</h3>
                         </div>
                         <div class="p-3 bg-amber-50 text-amber-600 rounded-lg shrink-0">
                             <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg>
@@ -361,7 +633,7 @@
                     <div class="flex justify-between items-start mb-2">
                         <div>
                             <p class="text-xs font-bold text-blue-600 uppercase tracking-wider mb-1">Audit Lapangan</p>
-                            <h3 class="text-2xl sm:text-3xl font-black text-slate-800">{{ $dataKasus->where('status', 'investigasi')->count() }}</h3>
+                            <h3 class="text-2xl sm:text-3xl font-black text-slate-800">{{ $grafikBeranda['kpi']['investigasi'] }}</h3>
                         </div>
                         <div class="p-3 bg-blue-50 text-blue-600 rounded-lg shrink-0">
                             <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"></path></svg>
@@ -373,7 +645,7 @@
                     <div class="flex justify-between items-start mb-2">
                         <div>
                             <p class="text-xs font-bold text-emerald-600 uppercase tracking-wider mb-1">Selesai</p>
-                            <h3 class="text-2xl sm:text-3xl font-black text-slate-800">{{ $dataKasus->where('status', 'selesai')->count() }}</h3>
+                            <h3 class="text-2xl sm:text-3xl font-black text-slate-800">{{ $grafikBeranda['kpi']['selesai'] }}</h3>
                         </div>
                         <div class="p-3 bg-emerald-50 text-emerald-600 rounded-lg shrink-0">
                             <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"></path></svg>
@@ -385,47 +657,90 @@
 
             <div class="mt-6 bg-white border border-slate-200 rounded-xl shadow-sm overflow-hidden">
                 
-                <div x-show="tab === 'beranda'" x-transition.opacity>
-                    <div class="px-6 py-6 border-b border-slate-200 bg-white relative overflow-hidden">
+                <div x-show="tab === 'beranda'" x-cloak x-transition.opacity
+                    x-data="berandaChartsManager(@js($grafikBeranda), 'adminTrendChart', 'adminStatusChart')"
+                    x-init="initCharts(); $watch('tab', val => { if (val === 'beranda') resizeCharts(); })">
+                    <div class="px-6 py-5 border-b border-slate-200 bg-white relative overflow-hidden">
                         <div class="absolute top-0 right-0 w-48 h-48 bg-bjm-gold/5 rounded-full blur-2xl -mr-10 -mt-10 pointer-events-none"></div>
                         <div class="relative z-10">
-                            <h2 class="text-base sm:text-lg font-bold text-slate-800 mb-1">Selamat Datang di Meja Kerja Admin Pengawasan 👋</h2>
-                            <p class="text-slate-600 text-sm mb-6 max-w-2xl leading-relaxed">Ini adalah pusat kendali Aplikasi Manajemen Pelanggaran dan Pelaporan Pegawai Pemerintah Kota Banjarmasin. Pantau pengaduan, investigasi, dan seluruh arsip penindakan ASN dari satu portal terpadu.</p>
+                            <div class="mb-4">
+                                <h2 class="text-base sm:text-lg font-bold text-slate-800">Selamat Datang di Meja Kerja Admin Pengawasan 👋</h2>
+                                <p class="text-slate-500 text-xs sm:text-sm mt-0.5">Pusat kendali pengaduan, investigasi, dan pemantauan penindakan ASN Pemko Banjarmasin.</p>
+                            </div>
                             
-                            <div class="grid grid-cols-1 md:grid-cols-2 gap-6 mt-6">
-                                <div class="bg-slate-50 border border-slate-200 rounded-2xl p-6 shadow-sm">
-                                    <div class="flex items-center gap-3 mb-4">
-                                        <div class="bg-amber-100 p-2.5 rounded-xl text-amber-700 border border-amber-200">
-                                            <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z"></path></svg>
+                            <div class="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
+                                <!-- KOLOM KIRI: KOMITMEN + DISTRIBUSI STATUS -->
+                                <div class="lg:col-span-5 flex flex-col gap-5">
+                                    <div class="bg-slate-50 border border-slate-200 rounded-2xl p-5 shadow-xs">
+                                        <div class="flex items-center gap-2.5 mb-2.5">
+                                            <div class="bg-amber-100 p-2 rounded-xl text-amber-700 border border-amber-200 shrink-0">
+                                                <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z"></path></svg>
+                                            </div>
+                                            <h3 class="text-sm font-bold text-slate-800">Komitmen Pemko Banjarmasin</h3>
                                         </div>
-                                        <h3 class="text-lg font-bold text-slate-800">Komitmen Pemko Banjarmasin</h3>
+                                        <p class="text-slate-600 text-xs leading-relaxed italic">
+                                            "Sejalan dengan semangat <strong>Banjarmasin Baiman (Barasih wan Nyaman)</strong>, Pemerintah Kota berkomitmen menghadirkan birokrasi yang bersih, profesional, dan berintegritas dari praktik pelanggaran."
+                                        </p>
                                     </div>
-                                    <p class="text-slate-600 text-sm leading-relaxed italic">
-                                        "Sejalan dengan semangat <strong>Banjarmasin Baiman (Barasih wan Nyaman)</strong>, Pemerintah Kota berkomitmen menghadirkan birokrasi yang bersih, profesional, dan berintegritas dari praktik pelanggaran."
-                                    </p>
+
+                                    <!-- Grafik 2: Distribusi Status Kasus -->
+                                    <div class="bg-white border border-slate-200 rounded-2xl p-5 shadow-xs flex-1 flex flex-col justify-between">
+                                        <div class="flex items-center justify-between mb-3">
+                                            <div>
+                                                <h3 class="text-sm font-bold text-slate-800">Distribusi Status Kasus</h3>
+                                                <p class="text-[11px] text-slate-500">Proporsi seluruh pengaduan berdasarkan tahap penanganan.</p>
+                                            </div>
+                                            <span class="px-2.5 py-1 bg-slate-100 text-slate-700 rounded-full text-[11px] font-bold border border-slate-200 shrink-0">
+                                                Total: {{ $grafikBeranda['kpi']['total'] }}
+                                            </span>
+                                        </div>
+                                        <div class="grid grid-cols-1 sm:grid-cols-12 gap-4 items-center my-auto">
+                                            <div class="sm:col-span-5 relative h-44 flex items-center justify-center">
+                                                <canvas id="adminStatusChart"></canvas>
+                                                <div class="absolute inset-0 flex flex-col items-center justify-center pointer-events-none">
+                                                    <span class="text-2xl font-black text-slate-800 leading-none">{{ $grafikBeranda['kpi']['total'] }}</span>
+                                                    <span class="text-[10px] font-semibold text-slate-400 uppercase mt-0.5">Kasus</span>
+                                                </div>
+                                            </div>
+                                            <div class="sm:col-span-7 space-y-2 text-xs">
+                                                @foreach($grafikBeranda['distribusi'] as $item)
+                                                <div class="flex items-center justify-between gap-2">
+                                                    <div class="flex items-center gap-2 min-w-0">
+                                                        <span class="w-2.5 h-2.5 rounded-full shrink-0 {{ $item['dot'] }}"></span>
+                                                        <span class="text-slate-600 truncate">{{ $item['label'] }}</span>
+                                                    </div>
+                                                    <div class="flex items-center gap-1.5 shrink-0 font-semibold text-slate-800">
+                                                        <span>{{ $item['count'] }}</span>
+                                                        <span class="text-[10px] text-slate-400 font-medium">({{ number_format($item['persen'], 1, ',', '.') }}%)</span>
+                                                    </div>
+                                                </div>
+                                                @endforeach
+                                            </div>
+                                        </div>
+                                    </div>
                                 </div>
 
-                                <div class="bg-slate-50 border border-slate-200 rounded-2xl p-6 shadow-sm">
-                                    <div class="flex items-center gap-3 mb-4">
-                                        <div class="bg-blue-100 p-2.5 rounded-xl text-blue-700 border border-blue-200">
-                                            <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"></path></svg>
+                                <!-- KOLOM KANAN: GRAFIK TREN PENGADUAN BULANAN -->
+                                <div class="lg:col-span-7 bg-white border border-slate-200 rounded-2xl p-5 shadow-xs flex flex-col">
+                                    <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-4">
+                                        <div>
+                                            <h3 class="text-sm font-bold text-slate-800">Tren Pengaduan Bulanan</h3>
+                                            <p class="text-[11px] text-slate-500">
+                                                Perbandingan pengaduan masuk (<strong class="text-amber-600" x-text="totalTahunMasuk"></strong>) &amp; selesai (<strong class="text-emerald-600" x-text="totalTahunSelesai"></strong>) per bulan.
+                                            </p>
                                         </div>
-                                        <h3 class="text-lg font-bold text-slate-800">Standar Pengawasan Internal</h3>
+                                        <div class="flex items-center gap-2 shrink-0">
+                                            <label for="admin-chart-year" class="text-[11px] font-bold text-slate-500">Tahun:</label>
+                                            <select id="admin-chart-year" x-model="selectedYear" @change="onYearChange()" class="bg-slate-50 border border-slate-300 rounded-lg px-2.5 py-1 text-xs font-bold text-slate-700 focus:border-bjm-gold outline-none">
+                                                @foreach($grafikBeranda['daftar_tahun'] as $th)
+                                                    <option value="{{ $th }}">{{ $th }}</option>
+                                                @endforeach
+                                            </select>
+                                        </div>
                                     </div>
-                                    <ul class="space-y-3 text-slate-600 text-sm">
-                                        <li class="flex items-start gap-2">
-                                            <svg class="w-5 h-5 text-emerald-500 shrink-0 mt-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"></path></svg>
-                                            <span><strong>Anonimitas Terproteksi:</strong> Identitas pelapor dilindungi kerahasiaannya.</span>
-                                        </li>
-                                        <li class="flex items-start gap-2">
-                                            <svg class="w-5 h-5 text-emerald-500 shrink-0 mt-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"></path></svg>
-                                            <span><strong>Independensi Audit:</strong> Telaah objektif oleh tim Verifikator & Investigator.</span>
-                                        </li>
-                                        <li class="flex items-start gap-2">
-                                            <svg class="w-5 h-5 text-emerald-500 shrink-0 mt-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"></path></svg>
-                                            <span><strong>Transparansi Putusan:</strong> Progres penindakan dapat dipantau berkala.</span>
-                                        </li>
-                                    </ul>
+                                    <div class="relative flex-1 min-h-[280px]">
+                                        <canvas id="adminTrendChart"></canvas>
+                                    </div>
                                 </div>
                             </div>
                         </div>
@@ -1153,17 +1468,41 @@
                         </a>
                     </div>
                     
-    <div class="px-4 py-2.5 bg-white border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-slate-600">
-        <div class="flex items-center gap-1.5 font-medium">
-            <span>Tampilkan</span>
-            <select x-model="perPage" @change="updateTable()" class="bg-white border border-slate-300 rounded px-2.5 py-1 text-xs font-semibold focus:border-bjm-gold outline-none">
-                <option value="5">5</option><option value="10">10</option><option value="25">25</option><option value="50">50</option>
+    <!-- Baris Pencarian & Filter Data Pengaduan -->
+    <div class="px-4 py-3 bg-slate-50/70 border-b border-slate-200 space-y-3 text-xs text-slate-600">
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
+            <input type="text" x-model="search" @input="currentPage = 1; updateTable()" placeholder="Cari tiket, pelapor, judul, lokasi..." class="lg:col-span-2 bg-white border border-slate-300 rounded-lg px-3 py-1.5 text-xs focus:border-bjm-gold outline-none">
+            <select x-model="filterStatus" @change="currentPage = 1; updateTable()" class="bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs font-medium focus:border-bjm-gold outline-none">
+                <option value="">Semua Status</option>
+                <option value="investigasi">Investigasi</option>
+                <option value="tindak_lanjut">Menunggu Tindak Lanjut</option>
+                <option value="selesai">Selesai</option>
+                <option value="ditolak">Ditolak</option>
             </select>
-            <span>data</span>
+            <select x-model="filterTingkat" @change="currentPage = 1; updateTable()" class="bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs font-medium focus:border-bjm-gold outline-none">
+                <option value="">Semua Tingkat</option>
+                <option value="Ringan">Ringan</option>
+                <option value="Sedang">Sedang</option>
+                <option value="Berat">Berat</option>
+            </select>
+            <button type="button" @click="resetFilters()" :class="hasActiveFilter ? 'bg-amber-50 text-amber-700 border-amber-300 hover:bg-amber-100' : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'" class="border rounded-lg px-3 py-1.5 text-xs font-bold transition">
+                ↺ Reset Filter
+            </button>
         </div>
-        <div class="flex items-center gap-2">
-            <label class="font-semibold text-slate-600">Cari Data:</label>
-            <input type="text" x-model="search" @input="updateTable()" placeholder="Ketik untuk mencari..." class="bg-white border border-slate-300 rounded px-3 py-1.5 text-xs focus:border-bjm-gold outline-none w-52 sm:w-64">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+            <div class="flex items-center gap-1.5 font-medium">
+                <span>Tampilkan</span>
+                <select x-model="perPage" @change="currentPage = 1; updateTable()" class="bg-white border border-slate-300 rounded px-2.5 py-1 text-xs font-semibold focus:border-bjm-gold outline-none">
+                    <option value="5">5</option><option value="10">10</option><option value="25">25</option><option value="50">50</option>
+                </select>
+                <span>data</span>
+            </div>
+            <div class="flex flex-wrap items-center gap-2">
+                <span class="font-semibold text-slate-500">Periode Masuk:</span>
+                <input type="date" x-model="filterTanggalDari" @change="currentPage = 1; updateTable()" class="bg-white border border-slate-300 rounded px-2 py-1 text-xs focus:border-bjm-gold outline-none">
+                <span>s/d</span>
+                <input type="date" x-model="filterTanggalSampai" @change="currentPage = 1; updateTable()" class="bg-white border border-slate-300 rounded px-2 py-1 text-xs focus:border-bjm-gold outline-none">
+            </div>
         </div>
     </div>
     <div class="overflow-x-auto">
@@ -1184,7 +1523,11 @@
                             </thead>
                             <tbody class="divide-y divide-slate-100 text-xs">
                                 @forelse($dataKasus as $k)
-                                <tr data-row="true" class="odd:bg-white even:bg-slate-50/60 hover:bg-slate-50 transition">
+                                <tr data-row="true"
+                                    data-status="{{ $k->status }}"
+                                    data-tingkat="{{ $k->tingkat_pelanggaran ?? '' }}"
+                                    data-tanggal="{{ $k->created_at ? \Carbon\Carbon::parse($k->created_at)->format('Y-m-d') : '' }}"
+                                    class="odd:bg-white even:bg-slate-50/60 hover:bg-slate-50 transition">
                                     <td  class="px-3.5 py-2.5 font-mono font-bold text-slate-700 border border-slate-200 whitespace-nowrap">
                                         {{ $k->kode_tiket }}
                                         @if($k->pesan_susulan)
@@ -1267,7 +1610,7 @@
                                             
                                             <!-- Tombol Verifikasi dipindah ke Verifikator -->
 
-                                            <a href="{{ route('admin.show', $k->id) }}" class="p-1.5 bg-blue-50 text-blue-600 hover:bg-blue-600 hover:text-white rounded-md transition-all shadow-xs" title="Lihat Detail Berkas">
+                                            <a href="{{ route('admin.show', ['id' => $k->id, 'from' => 'kasus']) }}" class="p-1.5 bg-blue-50 text-blue-600 hover:bg-blue-600 hover:text-white rounded-md transition-all shadow-xs" title="Lihat Detail Berkas">
                                                 <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"></path><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z"></path></svg>
                                             </a>
                                             <button @click='showModalEditKasus = true; formKasus = { 
@@ -1315,6 +1658,11 @@
                                 @empty
                                 <tr><td colspan="10"  class="p-8 text-center text-slate-500 italic border border-slate-200">Belum ada data kasus masuk.</td></tr>
                                 @endforelse
+                                <tr class="row-empty-search" style="display: none;">
+                                    <td colspan="10" class="p-8 text-center text-slate-500 border border-slate-200">
+                                        Tidak ada data pengaduan yang sesuai dengan pencarian atau filter Anda.
+                                    </td>
+                                </tr>
                             </tbody>
                         </table>
                     </div>
@@ -1581,17 +1929,40 @@
                         </a>
                     </div>
                     
-    <div class="px-4 py-2.5 bg-white border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-slate-600">
-        <div class="flex items-center gap-1.5 font-medium">
-            <span>Tampilkan</span>
-            <select x-model="perPage" @change="updateTable()" class="bg-white border border-slate-300 rounded px-2.5 py-1 text-xs font-semibold focus:border-bjm-gold outline-none">
-                <option value="5">5</option><option value="10">10</option><option value="25">25</option><option value="50">50</option>
+    <!-- Baris Pencarian & Filter Data Investigasi -->
+    <div class="px-4 py-3 bg-slate-50/70 border-b border-slate-200 space-y-3 text-xs text-slate-600">
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
+            <input type="text" x-model="search" @input="currentPage = 1; updateTable()" placeholder="Cari tiket, investigator, temuan, saksi..." class="lg:col-span-2 bg-white border border-slate-300 rounded-lg px-3 py-1.5 text-xs focus:border-bjm-gold outline-none">
+            <select x-model="filterStatus" @change="currentPage = 1; updateTable()" class="bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs font-medium focus:border-bjm-gold outline-none">
+                <option value="">Semua Status</option>
+                <option value="investigasi">Investigasi</option>
+                <option value="tindak_lanjut">Menunggu Tindak Lanjut</option>
+                <option value="selesai">Selesai</option>
             </select>
-            <span>data</span>
+            <select x-model="filterTingkat" @change="currentPage = 1; updateTable()" class="bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs font-medium focus:border-bjm-gold outline-none">
+                <option value="">Semua Tingkat</option>
+                <option value="Ringan">Ringan</option>
+                <option value="Sedang">Sedang</option>
+                <option value="Berat">Berat</option>
+            </select>
+            <button type="button" @click="resetFilters()" :class="hasActiveFilter ? 'bg-amber-50 text-amber-700 border-amber-300 hover:bg-amber-100' : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'" class="border rounded-lg px-3 py-1.5 text-xs font-bold transition">
+                ↺ Reset Filter
+            </button>
         </div>
-        <div class="flex items-center gap-2">
-            <label class="font-semibold text-slate-600">Cari Data:</label>
-            <input type="text" x-model="search" @input="updateTable()" placeholder="Ketik untuk mencari..." class="bg-white border border-slate-300 rounded px-3 py-1.5 text-xs focus:border-bjm-gold outline-none w-52 sm:w-64">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+            <div class="flex items-center gap-1.5 font-medium">
+                <span>Tampilkan</span>
+                <select x-model="perPage" @change="currentPage = 1; updateTable()" class="bg-white border border-slate-300 rounded px-2.5 py-1 text-xs font-semibold focus:border-bjm-gold outline-none">
+                    <option value="5">5</option><option value="10">10</option><option value="25">25</option><option value="50">50</option>
+                </select>
+                <span>data</span>
+            </div>
+            <div class="flex flex-wrap items-center gap-2">
+                <span class="font-semibold text-slate-500">Periode Investigasi:</span>
+                <input type="date" x-model="filterTanggalDari" @change="currentPage = 1; updateTable()" class="bg-white border border-slate-300 rounded px-2 py-1 text-xs focus:border-bjm-gold outline-none">
+                <span>s/d</span>
+                <input type="date" x-model="filterTanggalSampai" @change="currentPage = 1; updateTable()" class="bg-white border border-slate-300 rounded px-2 py-1 text-xs focus:border-bjm-gold outline-none">
+            </div>
         </div>
     </div>
     <div class="overflow-x-auto">
@@ -1609,7 +1980,11 @@
                             </thead>
                             <tbody class="divide-y divide-slate-100 text-xs">
                                 @forelse($dataInvestigasi as $i)
-                                <tr data-row="true" class="odd:bg-white even:bg-slate-50/60 hover:bg-slate-50 transition">
+                                <tr data-row="true"
+                                    data-status="{{ $i->status }}"
+                                    data-tingkat="{{ $i->tingkat_pelanggaran ?? '' }}"
+                                    data-tanggal="{{ $i->updated_at ? \Carbon\Carbon::parse($i->updated_at)->format('Y-m-d') : '' }}"
+                                    class="odd:bg-white even:bg-slate-50/60 hover:bg-slate-50 transition">
                                     <td  class="px-3.5 py-2.5 font-mono font-bold text-slate-700 border border-slate-200 whitespace-nowrap">{{ $i->kode_tiket }}</td>
                                     <td  class="px-3.5 py-2.5 text-slate-800 font-medium border border-slate-200 whitespace-nowrap">
                                         <div class="flex items-center gap-1.5">
@@ -1646,7 +2021,7 @@
                                     </td>
                                     <td  class="px-3.5 py-2.5 text-center border border-slate-200">
                                         <div class="flex items-center justify-center gap-2">
-                                            <a href="{{ route('admin.show', $i->id) }}" class="p-1.5 bg-blue-50 text-blue-600 hover:bg-blue-600 hover:text-white rounded-md transition-all shadow-xs" title="Lihat Berkas Lengkap">
+                                            <a href="{{ route('admin.show', ['id' => $i->id, 'from' => 'investigasi']) }}" class="p-1.5 bg-blue-50 text-blue-600 hover:bg-blue-600 hover:text-white rounded-md transition-all shadow-xs" title="Lihat Berkas Lengkap">
                                                 <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"></path><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z"></path></svg>
                                             </a>
                                             <button @click='showModalEditInvestigasi = true; formInvestigasi = { 
@@ -1673,6 +2048,11 @@
                                 @empty
                                 <tr><td colspan="7"  class="p-8 text-center text-slate-500 italic border border-slate-200">Belum ada data hasil investigasi.</td></tr>
                                 @endforelse
+                                <tr class="row-empty-search" style="display: none;">
+                                    <td colspan="7" class="p-8 text-center text-slate-500 border border-slate-200">
+                                        Tidak ada data investigasi yang sesuai dengan pencarian atau filter Anda.
+                                    </td>
+                                </tr>
                             </tbody>
                         </table>
                     </div>
@@ -1775,17 +2155,39 @@
                         </a>
                     </div>
 
-    <div class="px-4 py-2.5 bg-white border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-slate-600">
-        <div class="flex items-center gap-1.5 font-medium">
-            <span>Tampilkan</span>
-            <select x-model="perPage" @change="updateTable()" class="bg-white border border-slate-300 rounded px-2.5 py-1 text-xs font-semibold focus:border-bjm-gold outline-none">
-                <option value="5">5</option><option value="10">10</option><option value="25">25</option><option value="50">50</option>
+    <!-- Baris Pencarian & Filter Data Tindak Lanjut -->
+    <div class="px-4 py-3 bg-slate-50/70 border-b border-slate-200 space-y-3 text-xs text-slate-600">
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
+            <input type="text" x-model="search" @input="currentPage = 1; updateTable()" placeholder="Cari tiket, judul, penindak, keputusan..." class="lg:col-span-2 bg-white border border-slate-300 rounded-lg px-3 py-1.5 text-xs focus:border-bjm-gold outline-none">
+            <select x-model="filterStatus" @change="currentPage = 1; updateTable()" class="bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs font-medium focus:border-bjm-gold outline-none">
+                <option value="">Semua Status</option>
+                <option value="tindak_lanjut">Menunggu Tindak Lanjut</option>
+                <option value="selesai">Selesai</option>
             </select>
-            <span>data</span>
+            <select x-model="filterTingkat" @change="currentPage = 1; updateTable()" class="bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs font-medium focus:border-bjm-gold outline-none">
+                <option value="">Semua Tingkat</option>
+                <option value="Ringan">Ringan</option>
+                <option value="Sedang">Sedang</option>
+                <option value="Berat">Berat</option>
+            </select>
+            <button type="button" @click="resetFilters()" :class="hasActiveFilter ? 'bg-amber-50 text-amber-700 border-amber-300 hover:bg-amber-100' : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-100'" class="border rounded-lg px-3 py-1.5 text-xs font-bold transition">
+                ↺ Reset Filter
+            </button>
         </div>
-        <div class="flex items-center gap-2">
-            <label class="font-semibold text-slate-600">Cari Data:</label>
-            <input type="text" x-model="search" @input="updateTable()" placeholder="Ketik untuk mencari..." class="bg-white border border-slate-300 rounded px-3 py-1.5 text-xs focus:border-bjm-gold outline-none w-52 sm:w-64">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+            <div class="flex items-center gap-1.5 font-medium">
+                <span>Tampilkan</span>
+                <select x-model="perPage" @change="currentPage = 1; updateTable()" class="bg-white border border-slate-300 rounded px-2.5 py-1 text-xs font-semibold focus:border-bjm-gold outline-none">
+                    <option value="5">5</option><option value="10">10</option><option value="25">25</option><option value="50">50</option>
+                </select>
+                <span>data</span>
+            </div>
+            <div class="flex flex-wrap items-center gap-2">
+                <span class="font-semibold text-slate-500">Periode Eksekusi:</span>
+                <input type="date" x-model="filterTanggalDari" @change="currentPage = 1; updateTable()" class="bg-white border border-slate-300 rounded px-2 py-1 text-xs focus:border-bjm-gold outline-none">
+                <span>s/d</span>
+                <input type="date" x-model="filterTanggalSampai" @change="currentPage = 1; updateTable()" class="bg-white border border-slate-300 rounded px-2 py-1 text-xs focus:border-bjm-gold outline-none">
+            </div>
         </div>
     </div>
                     <div class="overflow-x-auto">
@@ -1803,7 +2205,11 @@
                             </thead>
                             <tbody class="divide-y divide-slate-100 text-xs">
                                 @forelse($dataTindakLanjut as $dt)
-                                <tr data-row="true" class="odd:bg-white even:bg-slate-50/60 hover:bg-slate-50 transition">
+                                <tr data-row="true"
+                                    data-status="{{ $dt->status }}"
+                                    data-tingkat="{{ $dt->tingkat_pelanggaran ?? '' }}"
+                                    data-tanggal="{{ $dt->tanggal_tindak_lanjut ? \Carbon\Carbon::parse($dt->tanggal_tindak_lanjut)->format('Y-m-d') : '' }}"
+                                    class="odd:bg-white even:bg-slate-50/60 hover:bg-slate-50 transition">
                                     <td class="px-3.5 py-2.5 font-mono font-bold text-slate-700 border border-slate-200 whitespace-nowrap">{{ $dt->kode_tiket }}</td>
                                     <td class="px-3.5 py-2.5 text-slate-600 border border-slate-200 max-w-[180px]" title="{{ $dt->judul_laporan }}">{{ Str::limit($dt->judul_laporan, 35) }}</td>
                                     <td class="px-3.5 py-2.5 border border-slate-200 whitespace-nowrap">
@@ -1827,7 +2233,7 @@
                                     </td>
                                     <td class="px-3.5 py-2.5 text-center border border-slate-200 whitespace-nowrap">
                                         <div class="inline-flex items-center justify-center gap-1.5">
-                                            <a href="{{ route('admin.show', $dt->id) }}" class="p-1.5 bg-blue-50 text-blue-600 hover:bg-blue-600 hover:text-white rounded-md transition-all shadow-xs" title="Lihat Detail Berkas">
+                                            <a href="{{ route('admin.show', ['id' => $dt->id, 'from' => 'tindaklanjut']) }}" class="p-1.5 bg-blue-50 text-blue-600 hover:bg-blue-600 hover:text-white rounded-md transition-all shadow-xs" title="Lihat Detail Berkas">
                                                 <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"></path><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z"></path></svg>
                                             </a>
                                             <button @click='showModalEditTindakLanjut = true; formTindakLanjut = { 
@@ -1867,6 +2273,11 @@
                                 @empty
                                 <tr><td colspan="7" class="p-8 text-center text-slate-500 italic border border-slate-200">Belum ada data tindak lanjut yang diinput.</td></tr>
                                 @endforelse
+                                <tr class="row-empty-search" style="display: none;">
+                                    <td colspan="7" class="p-8 text-center text-slate-500 border border-slate-200">
+                                        Tidak ada data tindak lanjut yang sesuai dengan pencarian atau filter Anda.
+                                    </td>
+                                </tr>
                             </tbody>
                         </table>
                     </div>
@@ -2392,7 +2803,7 @@
                                     <td class="px-3 py-2.5 border border-slate-200 whitespace-nowrap font-mono font-bold text-slate-700">
                                         @if($log->kode_tiket)
                                             @if($log->pengaduan_id)
-                                                <a href="{{ route('admin.show', $log->pengaduan_id) }}" class="text-blue-600 hover:underline">{{ $log->kode_tiket }}</a>
+                                                <a href="{{ route('admin.show', ['id' => $log->pengaduan_id, 'from' => 'log_aktivitas']) }}" class="text-blue-600 hover:underline">{{ $log->kode_tiket }}</a>
                                             @else
                                                 <span class="text-slate-500">{{ $log->kode_tiket }}</span>
                                             @endif
@@ -2497,14 +2908,284 @@
                 </div>
 
                 <!-- MENU 8: LAPORAN & REKAP (CETAK REKAPITULASI) -->
-                <div x-show="tab === 'laporan'" x-transition.opacity style="display: none;">
-                    <div class="px-6 py-4 border-b border-slate-200 bg-white">
-                        <h3 class="text-lg font-bold text-slate-800">Cetak Rekapitulasi Laporan</h3>
-                        <p class="text-xs text-slate-500 mt-1">Unduh atau cetak berkas rekapitulasi data sistem secara terpusat.</p>
+                <div x-show="tab === 'laporan'" x-transition.opacity style="display: none;" x-data="{ subTabLaporan: 'bulanan' }">
+                    <div class="px-6 py-4 border-b border-slate-200 bg-white flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                        <div>
+                            <h3 class="text-lg font-bold text-slate-800">Cetak Rekapitulasi &amp; Analitik Laporan</h3>
+                            <p class="text-xs text-slate-500 mt-1">Pantau kinerja penanganan pengaduan secara periodik serta unduh atau cetak berkas rekapitulasi sistem secara terpusat.</p>
+                        </div>
+                        <form method="GET" action="{{ route('admin.dashboard') }}" class="flex items-center gap-2 shrink-0">
+                            <input type="hidden" name="tab" value="laporan">
+                            <label for="tahun_laporan" class="text-xs font-bold text-slate-600 uppercase tracking-wider">Tahun Analitik:</label>
+                            <select id="tahun_laporan" name="tahun_laporan" onchange="this.form.submit()" class="bg-white border border-slate-300 rounded-lg px-3 py-1.5 text-xs font-bold text-slate-800 focus:border-bjm-gold outline-none shadow-xs">
+                                @foreach($daftarTahunLaporan as $th)
+                                    <option value="{{ $th }}" {{ (int)$tahunLaporan === (int)$th ? 'selected' : '' }}>Tahun {{ $th }}</option>
+                                @endforeach
+                            </select>
+                        </form>
                     </div>
                     
                     <div class="p-6 bg-slate-50/50 space-y-8">
-                        
+
+                        <!-- SECTION: LAPORAN ANALITIK & KINERJA PERIODIK -->
+                        <div>
+                            <div class="flex items-center gap-4 mb-5">
+                                <h4 class="text-lg font-bold text-slate-700 uppercase tracking-wider">Laporan Analitik &amp; Kinerja Periodik ({{ $tahunLaporan }})</h4>
+                                <div class="flex-1 h-px bg-slate-300"></div>
+                            </div>
+
+                            <!-- 3 Kartu Pemilih Sub-Laporan -->
+                            <div class="grid grid-cols-1 md:grid-cols-3 gap-4 mb-5">
+                                <button type="button" @click="subTabLaporan = 'bulanan'"
+                                    :class="subTabLaporan === 'bulanan' ? 'border-bjm-gold ring-2 ring-bjm-gold/20 bg-amber-50/40' : 'border-slate-200 bg-white hover:border-slate-300'"
+                                    class="text-left p-4 rounded-xl border shadow-xs transition flex flex-col justify-between">
+                                    <div class="flex items-center justify-between gap-2 mb-2">
+                                        <span class="text-[11px] font-extrabold uppercase tracking-wider text-amber-700">1. Bulanan (Per Kategori)</span>
+                                        <span class="text-base">📅</span>
+                                    </div>
+                                    <p class="text-2xl font-black text-slate-800">{{ $rekapKategoriBulanan['grand_total'] }} <span class="text-xs font-semibold text-slate-500">Pengaduan</span></p>
+                                    <p class="text-[11px] text-slate-500 mt-1">Rekap jumlah pengaduan per kategori pelanggaran per bulan (Jan–Des).</p>
+                                </button>
+
+                                <button type="button" @click="subTabLaporan = 'triwulan'"
+                                    :class="subTabLaporan === 'triwulan' ? 'border-bjm-gold ring-2 ring-bjm-gold/20 bg-amber-50/40' : 'border-slate-200 bg-white hover:border-slate-300'"
+                                    class="text-left p-4 rounded-xl border shadow-xs transition flex flex-col justify-between">
+                                    <div class="flex items-center justify-between gap-2 mb-2">
+                                        <span class="text-[11px] font-extrabold uppercase tracking-wider text-blue-700">2. Triwulan (Per Instansi)</span>
+                                        <span class="text-base">⏱️</span>
+                                    </div>
+                                    <p class="text-2xl font-black text-slate-800">
+                                        {{ $rekapWaktuTriwulan['overall_avg'] !== null ? number_format($rekapWaktuTriwulan['overall_avg'], 1, ',', '.') : '-' }}
+                                        <span class="text-xs font-semibold text-slate-500">Hari ({{ $rekapWaktuTriwulan['overall_total'] }} selesai)</span>
+                                    </p>
+                                    <p class="text-[11px] text-slate-500 mt-1">Rata-rata waktu penyelesaian kasus per instansi per triwulan (TW I–IV).</p>
+                                </button>
+
+                                <button type="button" @click="subTabLaporan = 'semester'"
+                                    :class="subTabLaporan === 'semester' ? 'border-bjm-gold ring-2 ring-bjm-gold/20 bg-amber-50/40' : 'border-slate-200 bg-white hover:border-slate-300'"
+                                    class="text-left p-4 rounded-xl border shadow-xs transition flex flex-col justify-between">
+                                    <div class="flex items-center justify-between gap-2 mb-2">
+                                        <span class="text-[11px] font-extrabold uppercase tracking-wider text-emerald-700">3. Semester (Rasio Selesai)</span>
+                                        <span class="text-base">📈</span>
+                                    </div>
+                                    <p class="text-2xl font-black text-slate-800">
+                                        {{ number_format($rekapPersentaseSemester['tahunan']['persentase_selesai'], 1, ',', '.') }}%
+                                        <span class="text-xs font-semibold text-slate-500">({{ $rekapPersentaseSemester['tahunan']['selesai'] }}/{{ $rekapPersentaseSemester['tahunan']['total_masuk'] }})</span>
+                                    </p>
+                                    <p class="text-[11px] text-slate-500 mt-1">Persentase kasus selesai per semester (Semester I &amp; Semester II).</p>
+                                </button>
+                            </div>
+
+                            <!-- Panel Preview 1: Pengaduan per Kategori per Bulan -->
+                            <div x-show="subTabLaporan === 'bulanan'" x-transition.opacity class="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
+                                <div class="px-5 py-3.5 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-slate-50/70">
+                                    <div>
+                                        <h5 class="font-bold text-slate-800 text-sm">Rekapitulasi Jumlah Pengaduan per Kategori Pelanggaran per Bulan — Tahun {{ $tahunLaporan }}</h5>
+                                        <p class="text-[11px] text-slate-500 mt-0.5">Dihitung berdasarkan tanggal pengaduan masuk pada masing-masing bulan (Januari – Desember).</p>
+                                    </div>
+                                    <a href="{{ route('admin.rekap.cetak', ['kategori' => 'rekap_kategori_bulanan', 'tahun' => $tahunLaporan]) }}" target="_blank" class="inline-flex items-center gap-2 px-3.5 py-2 bg-slate-800 hover:bg-slate-700 text-white rounded-lg text-xs font-bold shadow-xs transition shrink-0 w-fit">
+                                        🖨️ Cetak PDF Bulanan
+                                    </a>
+                                </div>
+                                <div class="overflow-x-auto">
+                                    <table class="w-full text-left border-collapse text-xs">
+                                        <thead class="bg-slate-50 text-slate-600 text-[11px] uppercase font-bold border-b border-slate-200">
+                                            <tr>
+                                                <th class="px-3 py-2.5 border border-slate-200 text-center w-10">No</th>
+                                                <th class="px-3 py-2.5 border border-slate-200 min-w-[180px]">Kategori Pelanggaran</th>
+                                                @foreach($rekapKategoriBulanan['bulan_labels'] as $lbl)
+                                                    <th class="px-2 py-2.5 border border-slate-200 text-center w-10">{{ $lbl }}</th>
+                                                @endforeach
+                                                <th class="px-3 py-2.5 border border-slate-200 text-center bg-amber-50/60 text-amber-800">Total</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody class="divide-y divide-slate-100">
+                                            @forelse($rekapKategoriBulanan['rows'] as $idx => $row)
+                                            <tr class="odd:bg-white even:bg-slate-50/50 hover:bg-amber-50/30">
+                                                <td class="px-3 py-2 border border-slate-200 text-center text-slate-500">{{ $idx + 1 }}</td>
+                                                <td class="px-3 py-2 border border-slate-200 font-semibold text-slate-800">{{ $row['nama_kategori'] }}</td>
+                                                @for($m = 1; $m <= 12; $m++)
+                                                    <td class="px-2 py-2 border border-slate-200 text-center {{ $row['bulan'][$m] > 0 ? 'font-bold text-slate-900 bg-blue-50/40' : 'text-slate-400' }}">
+                                                        {{ $row['bulan'][$m] }}
+                                                    </td>
+                                                @endfor
+                                                <td class="px-3 py-2 border border-slate-200 text-center font-extrabold text-amber-800 bg-amber-50/40">{{ $row['total'] }}</td>
+                                            </tr>
+                                            @empty
+                                            <tr>
+                                                <td colspan="15" class="p-6 text-center text-slate-500 italic">Belum ada data kategori pelanggaran.</td>
+                                            </tr>
+                                            @endforelse
+                                        </tbody>
+                                        <tfoot class="bg-slate-100 font-extrabold text-slate-800 text-xs">
+                                            <tr>
+                                                <td colspan="2" class="px-3 py-2.5 border border-slate-200 text-right uppercase text-[11px]">Total per Bulan</td>
+                                                @for($m = 1; $m <= 12; $m++)
+                                                    <td class="px-2 py-2.5 border border-slate-200 text-center">{{ $rekapKategoriBulanan['total_per_bulan'][$m] }}</td>
+                                                @endfor
+                                                <td class="px-3 py-2.5 border border-slate-200 text-center bg-amber-100 text-amber-900">{{ $rekapKategoriBulanan['grand_total'] }}</td>
+                                            </tr>
+                                        </tfoot>
+                                    </table>
+                                </div>
+                            </div>
+
+                            <!-- Panel Preview 2: Rata-rata Waktu Penyelesaian per Instansi per Triwulan -->
+                            <div x-show="subTabLaporan === 'triwulan'" style="display: none;" x-transition.opacity class="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
+                                <div class="px-5 py-3.5 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-slate-50/70">
+                                    <div>
+                                        <h5 class="font-bold text-slate-800 text-sm">Rata-Rata Waktu Penyelesaian Kasus per Instansi per Triwulan — Tahun {{ $tahunLaporan }}</h5>
+                                        <p class="text-[11px] text-slate-500 mt-0.5">Durasi dihitung dari tanggal masuk hingga tanggal tindak lanjut (khusus kasus berstatus <strong>Selesai</strong>), dikelompokkan per triwulan.</p>
+                                    </div>
+                                    <a href="{{ route('admin.rekap.cetak', ['kategori' => 'rekap_waktu_triwulan', 'tahun' => $tahunLaporan]) }}" target="_blank" class="inline-flex items-center gap-2 px-3.5 py-2 bg-slate-800 hover:bg-slate-700 text-white rounded-lg text-xs font-bold shadow-xs transition shrink-0 w-fit">
+                                        🖨️ Cetak PDF Triwulan
+                                    </a>
+                                </div>
+                                <div class="overflow-x-auto">
+                                    <table class="w-full text-left border-collapse text-xs">
+                                        <thead class="bg-slate-50 text-slate-600 text-[11px] uppercase font-bold border-b border-slate-200">
+                                            <tr>
+                                                <th class="px-3 py-2.5 border border-slate-200 text-center w-10">No</th>
+                                                <th class="px-3 py-2.5 border border-slate-200 min-w-[200px]">Instansi / SKPD Terlapor</th>
+                                                <th class="px-3 py-2.5 border border-slate-200 text-center">TW I<br><span class="text-[9px] font-normal text-slate-400">Jan–Mar</span></th>
+                                                <th class="px-3 py-2.5 border border-slate-200 text-center">TW II<br><span class="text-[9px] font-normal text-slate-400">Apr–Jun</span></th>
+                                                <th class="px-3 py-2.5 border border-slate-200 text-center">TW III<br><span class="text-[9px] font-normal text-slate-400">Jul–Sep</span></th>
+                                                <th class="px-3 py-2.5 border border-slate-200 text-center">TW IV<br><span class="text-[9px] font-normal text-slate-400">Okt–Des</span></th>
+                                                <th class="px-3 py-2.5 border border-slate-200 text-center bg-blue-50/60 text-blue-800">Rata-Rata Tahunan</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody class="divide-y divide-slate-100">
+                                            @forelse($rekapWaktuTriwulan['rows'] as $idx => $row)
+                                            <tr class="odd:bg-white even:bg-slate-50/50 hover:bg-amber-50/30">
+                                                <td class="px-3 py-2 border border-slate-200 text-center text-slate-500">{{ $idx + 1 }}</td>
+                                                <td class="px-3 py-2 border border-slate-200 font-semibold text-slate-800">
+                                                    {{ $row['nama_instansi'] }}
+                                                    @if(!empty($row['singkatan']))
+                                                        <span class="text-[10px] text-slate-400 font-normal">({{ $row['singkatan'] }})</span>
+                                                    @endif
+                                                </td>
+                                                @for($q = 1; $q <= 4; $q++)
+                                                    @php $cell = $row['triwulan'][$q]; @endphp
+                                                    <td class="px-3 py-2 border border-slate-200 text-center whitespace-nowrap">
+                                                        @if($cell['count'] > 0)
+                                                            <span class="font-bold text-slate-900">{{ number_format($cell['avg'], 1, ',', '.') }} hari</span>
+                                                            <span class="block text-[10px] text-slate-500">({{ $cell['count'] }} kasus)</span>
+                                                        @else
+                                                            <span class="text-slate-300">-</span>
+                                                        @endif
+                                                    </td>
+                                                @endfor
+                                                <td class="px-3 py-2 border border-slate-200 text-center whitespace-nowrap bg-blue-50/40">
+                                                    @if($row['total_kasus'] > 0)
+                                                        <span class="font-extrabold text-blue-800">{{ number_format($row['avg_tahunan'], 1, ',', '.') }} hari</span>
+                                                        <span class="block text-[10px] text-blue-600">({{ $row['total_kasus'] }} kasus)</span>
+                                                    @else
+                                                        <span class="text-slate-400">-</span>
+                                                    @endif
+                                                </td>
+                                            </tr>
+                                            @empty
+                                            <tr>
+                                                <td colspan="7" class="p-6 text-center text-slate-500 italic">Belum ada data instansi.</td>
+                                            </tr>
+                                            @endforelse
+                                        </tbody>
+                                        <tfoot class="bg-slate-100 font-extrabold text-slate-800 text-xs">
+                                            <tr>
+                                                <td colspan="2" class="px-3 py-2.5 border border-slate-200 text-right uppercase text-[11px]">Rata-Rata Keseluruhan</td>
+                                                @for($q = 1; $q <= 4; $q++)
+                                                    @php $ov = $rekapWaktuTriwulan['overall_per_triwulan'][$q]; @endphp
+                                                    <td class="px-3 py-2.5 border border-slate-200 text-center whitespace-nowrap">
+                                                        @if($ov['count'] > 0)
+                                                            {{ number_format($ov['avg'], 1, ',', '.') }} hari
+                                                            <span class="block text-[10px] font-semibold text-slate-500">({{ $ov['count'] }} kasus)</span>
+                                                        @else
+                                                            <span class="text-slate-400">-</span>
+                                                        @endif
+                                                    </td>
+                                                @endfor
+                                                <td class="px-3 py-2.5 border border-slate-200 text-center bg-blue-100 text-blue-900 whitespace-nowrap">
+                                                    @if($rekapWaktuTriwulan['overall_total'] > 0)
+                                                        {{ number_format($rekapWaktuTriwulan['overall_avg'], 1, ',', '.') }} hari
+                                                        <span class="block text-[10px] font-semibold text-blue-700">({{ $rekapWaktuTriwulan['overall_total'] }} kasus)</span>
+                                                    @else
+                                                        -
+                                                    @endif
+                                                </td>
+                                            </tr>
+                                        </tfoot>
+                                    </table>
+                                </div>
+                            </div>
+
+                            <!-- Panel Preview 3: Persentase Kasus Selesai per Semester -->
+                            <div x-show="subTabLaporan === 'semester'" style="display: none;" x-transition.opacity class="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
+                                <div class="px-5 py-3.5 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-slate-50/70">
+                                    <div>
+                                        <h5 class="font-bold text-slate-800 text-sm">Rekapitulasi Persentase Kasus Selesai per Semester — Tahun {{ $tahunLaporan }}</h5>
+                                        <p class="text-[11px] text-slate-500 mt-0.5">Rumus: <strong>(Jumlah Kasus Selesai ÷ Total Kasus Masuk) × 100%</strong> pada masing-masing semester.</p>
+                                    </div>
+                                    <a href="{{ route('admin.rekap.cetak', ['kategori' => 'rekap_persentase_semester', 'tahun' => $tahunLaporan]) }}" target="_blank" class="inline-flex items-center gap-2 px-3.5 py-2 bg-slate-800 hover:bg-slate-700 text-white rounded-lg text-xs font-bold shadow-xs transition shrink-0 w-fit">
+                                        🖨️ Cetak PDF Semester
+                                    </a>
+                                </div>
+                                <div class="overflow-x-auto">
+                                    <table class="w-full text-left border-collapse text-xs">
+                                        <thead class="bg-slate-50 text-slate-600 text-[11px] uppercase font-bold border-b border-slate-200">
+                                            <tr>
+                                                <th class="px-4 py-2.5 border border-slate-200">Periode Semester</th>
+                                                <th class="px-4 py-2.5 border border-slate-200 text-center">Total Masuk</th>
+                                                <th class="px-4 py-2.5 border border-slate-200 text-center text-emerald-700">Selesai</th>
+                                                <th class="px-4 py-2.5 border border-slate-200 text-center text-blue-700">Dalam Proses</th>
+                                                <th class="px-4 py-2.5 border border-slate-200 text-center text-rose-700">Ditolak</th>
+                                                <th class="px-4 py-2.5 border border-slate-200 min-w-[200px]">Persentase Selesai</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody class="divide-y divide-slate-100">
+                                            @foreach($rekapPersentaseSemester['semesters'] as $sem)
+                                            <tr class="odd:bg-white even:bg-slate-50/50 hover:bg-amber-50/30">
+                                                <td class="px-4 py-3 border border-slate-200">
+                                                    <span class="font-bold text-slate-800 block">{{ $sem['kode'] }}</span>
+                                                    <span class="text-[11px] text-slate-500">{{ $sem['periode'] }}</span>
+                                                </td>
+                                                <td class="px-4 py-3 border border-slate-200 text-center font-bold text-slate-800">{{ $sem['total_masuk'] }}</td>
+                                                <td class="px-4 py-3 border border-slate-200 text-center font-bold text-emerald-700">{{ $sem['selesai'] }}</td>
+                                                <td class="px-4 py-3 border border-slate-200 text-center font-semibold text-blue-700">{{ $sem['diproses'] }}</td>
+                                                <td class="px-4 py-3 border border-slate-200 text-center font-semibold text-rose-700">{{ $sem['ditolak'] }}</td>
+                                                <td class="px-4 py-3 border border-slate-200">
+                                                    <div class="flex items-center gap-3">
+                                                        <div class="flex-1 h-2.5 bg-slate-200 rounded-full overflow-hidden">
+                                                            <div class="h-full bg-emerald-500 rounded-full transition-all" style="width: {{ min(100, $sem['persentase_selesai']) }}%"></div>
+                                                        </div>
+                                                        <span class="font-extrabold text-emerald-700 w-12 text-right">{{ number_format($sem['persentase_selesai'], 1, ',', '.') }}%</span>
+                                                    </div>
+                                                </td>
+                                            </tr>
+                                            @endforeach
+                                        </tbody>
+                                        @php $thn = $rekapPersentaseSemester['tahunan']; @endphp
+                                        <tfoot class="bg-slate-100 font-extrabold text-slate-800 text-xs">
+                                            <tr>
+                                                <td class="px-4 py-3 border border-slate-200 uppercase text-[11px]">{{ $thn['kode'] }} ({{ $tahunLaporan }})</td>
+                                                <td class="px-4 py-3 border border-slate-200 text-center">{{ $thn['total_masuk'] }}</td>
+                                                <td class="px-4 py-3 border border-slate-200 text-center text-emerald-800">{{ $thn['selesai'] }}</td>
+                                                <td class="px-4 py-3 border border-slate-200 text-center text-blue-800">{{ $thn['diproses'] }}</td>
+                                                <td class="px-4 py-3 border border-slate-200 text-center text-rose-800">{{ $thn['ditolak'] }}</td>
+                                                <td class="px-4 py-3 border border-slate-200 bg-emerald-50 text-emerald-900">
+                                                    <div class="flex items-center gap-3">
+                                                        <div class="flex-1 h-2.5 bg-emerald-200 rounded-full overflow-hidden">
+                                                            <div class="h-full bg-emerald-600 rounded-full" style="width: {{ min(100, $thn['persentase_selesai']) }}%"></div>
+                                                        </div>
+                                                        <span class="font-black w-12 text-right">{{ number_format($thn['persentase_selesai'], 1, ',', '.') }}%</span>
+                                                    </div>
+                                                </td>
+                                            </tr>
+                                        </tfoot>
+                                    </table>
+                                </div>
+                            </div>
+                        </div>
+
                         <!-- SECTION: MASTER DATA -->
                         <div>
                             <div class="flex items-center gap-4 mb-5">
@@ -2726,6 +3407,7 @@
     <script>
         document.addEventListener('DOMContentLoaded', function() {
             const searchInput = document.getElementById('kolomPencarian');
+            if (!searchInput) return;
             
             searchInput.addEventListener('keyup', function(e) {
                 const keyword = e.target.value.toLowerCase();

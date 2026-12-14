@@ -6,6 +6,7 @@ use Illuminate\Http\Request;
 use App\Models\User;
 use App\Models\Pengaduan;
 use App\Services\AuditLogger;
+use App\Services\LaporanAnalitikService;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Storage;
 
@@ -54,6 +55,9 @@ class VerifikatorController extends Controller
         // DATA PEGAWAI UNTUK INVESTIGATOR
         $dataPegawai = User::whereIn('peran', ['investigator'])->get();
 
+        // DATA GRAFIK BERANDA
+        $grafikBeranda = (new LaporanAnalitikService())->dataGrafikBeranda();
+
         return view('verifikator.dashboard', compact(
             'kasusMasuk',
             'dataKasus',
@@ -61,7 +65,8 @@ class VerifikatorController extends Controller
             'kasusPerluTindakLanjut',
             'dataTindakLanjut',
             'dataBukti',
-            'dataPegawai'
+            'dataPegawai',
+            'grafikBeranda'
         ));
     }
 
@@ -133,7 +138,7 @@ class VerifikatorController extends Controller
         $pengaduan = Pengaduan::with(['instansi', 'investigator'])->findOrFail($id);
 
         if (empty($pengaduan->kesimpulan)) {
-            return redirect()->route('verifikator.dashboard')->with('error', 'Kasus ini belum memiliki Kertas Kerja / Kesimpulan dari tim Investigator!');
+            return redirect()->route('verifikator.dashboard', ['tab' => 'tindak_lanjut'])->with('error', 'Kasus ini belum memiliki Kertas Kerja / Kesimpulan dari tim Investigator!');
         }
 
         $instansis = \App\Models\Instansi::orderBy('nama_instansi', 'asc')->get();
@@ -227,6 +232,6 @@ class VerifikatorController extends Controller
             ]
         );
 
-        return redirect()->route('verifikator.dashboard')->with('success', 'Data Tindak Lanjut / Keputusan beserta file bukti berhasil disimpan!');
+        return redirect()->route('verifikator.dashboard', ['tab' => 'tindak_lanjut'])->with('success', 'Data Tindak Lanjut / Keputusan beserta file bukti berhasil disimpan!');
     }
 }
