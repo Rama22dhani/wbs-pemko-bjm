@@ -195,8 +195,14 @@ class PengaduanController extends Controller
     // FITUR UMUM (LACAK & LANDING PAGE)
     // ==========================================
 
-    public function formLacak()
+    public function formLacak(Request $request)
     {
+        if ($request->filled('kode_tiket')) {
+            $tiket = trim((string) $request->query('kode_tiket'));
+            $laporan = Pengaduan::where('kode_tiket', $tiket)->first();
+            return view('lacak', compact('laporan', 'tiket'));
+        }
+
         return view('lacak');
     }
 

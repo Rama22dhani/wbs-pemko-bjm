@@ -14,8 +14,6 @@ use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Storage;
 use App\Models\Instansi;
 use Barryvdh\DomPDF\Facade\Pdf;
-use App\Exports\PengaduanExport;
-use Maatwebsite\Excel\Facades\Excel;
 
 class AdminController extends Controller
 {
@@ -882,106 +880,424 @@ class AdminController extends Controller
         return $pdf->stream('Laporan_SAPA_PEMKO_'. $pengaduan->kode_tiket . '.pdf', ['Attachment' => false]);
     }
 
-    // FUNGSI CETAK REKAPITULASI
-    public function cetakRekap(Request $request, $kategori)
+    // HELPER BERSAMA: MEMBANGUN DATA LAPORAN (PREVIEW & CETAK PDF)
+    private function buildLaporanData(Request $request, string $kategori): ?array
     {
-        $title = "";
-        $data = [];
-        $tahun = (int) $request->input('tahun', now()->year);
-        if ($tahun < 2000 || $tahun > 2100) {
-            $tahun = (int) now()->year;
-        }
-        $analitik = null;
         $analitikService = new LaporanAnalitikService();
+        $daftarTahun = $analitikService->getAvailableYears();
+        $defaultTahun = $daftarTahun[0] ?? (int) now()->year;
+
+        $periodeMode = $request->input('periode_mode', 'semua');
+        if (!in_array($periodeMode, ['semua', 'tanggal', 'bulan', 'tahun'], true)) {
+            $periodeMode = 'semua';
+        }
+
+        $dari = $request->filled('dari') ? trim((string) $request->input('dari')) : '';
+        $sampai = $request->filled('sampai') ? trim((string) $request->input('sampai')) : '';
+        $bulan = (int) $request->input('bulan', now()->month);
+        if ($bulan < 1 || $bulan > 12) {
+            $bulan = (int) now()->month;
+        }
+        $tahun = (int) $request->input('tahun', $defaultTahun);
+        if ($tahun < 2000 || $tahun > 2100) {
+            $tahun = $defaultTahun;
+        }
+
+        $status = trim((string) $request->input('status', ''));
+        $tingkat = trim((string) $request->input('tingkat', ''));
+        $peran = trim((string) $request->input('peran', ''));
+        $modul = trim((string) $request->input('modul', ''));
+        $aksi = trim((string) $request->input('aksi', ''));
+
+        $namaBulanList = [
+            1 => 'Januari', 2 => 'Februari', 3 => 'Maret', 4 => 'April',
+            5 => 'Mei', 6 => 'Juni', 7 => 'Juli', 8 => 'Agustus',
+            9 => 'September', 10 => 'Oktober', 11 => 'November', 12 => 'Desember',
+        ];
+
+        $applyPeriode = function ($query, string $dateColumn) use ($periodeMode, $dari, $sampai, $bulan, $tahun) {
+            if ($periodeMode === 'tanggal') {
+                if ($dari !== '') {
+                    $query->whereDate($dateColumn, '>=', $dari);
+                }
+                if ($sampai !== '') {
+                    $query->whereDate($dateColumn, '<=', $sampai);
+                }
+            } elseif ($periodeMode === 'bulan') {
+                $query->whereMonth($dateColumn, $bulan)->whereYear($dateColumn, $tahun);
+            } elseif ($periodeMode === 'tahun') {
+                $query->whereYear($dateColumn, $tahun);
+            }
+            return $query;
+        };
+
+        $buildPeriodeText = function () use ($periodeMode, $dari, $sampai, $bulan, $tahun, $namaBulanList): string {
+            if ($periodeMode === 'tanggal') {
+                if ($dari !== '' && $sampai !== '') {
+                    return 'Periode: ' . \Carbon\Carbon::parse($dari)->format('d/m/Y') . ' s.d. ' . \Carbon\Carbon::parse($sampai)->format('d/m/Y');
+                }
+                if ($dari !== '') {
+                    return 'Periode: Mulai ' . \Carbon\Carbon::parse($dari)->format('d/m/Y');
+                }
+                if ($sampai !== '') {
+                    return 'Periode: Sampai ' . \Carbon\Carbon::parse($sampai)->format('d/m/Y');
+                }
+                return 'Periode: Semua Periode';
+            }
+            if ($periodeMode === 'bulan') {
+                return 'Periode: ' . ($namaBulanList[$bulan] ?? $bulan) . ' ' . $tahun;
+            }
+            if ($periodeMode === 'tahun') {
+                return 'Periode: Tahun ' . $tahun;
+            }
+            return 'Periode: Semua Periode';
+        };
+
+        $statusLabelMap = [
+            'masuk'         => 'Menunggu Verifikasi',
+            'investigasi'   => 'Investigasi',
+            'tindak_lanjut' => 'Menunggu Tindak Lanjut',
+            'selesai'       => 'Selesai',
+            'ditolak'       => 'Ditolak',
+        ];
+
+        $title = '';
+        $shortTitle = '';
+        $subtitle = '';
+        $filterType = 'none'; // 'pengaduan' | 'log' | 'analitik' | 'none'
+        $statusOptions = [];
+        $data = collect();
+        $analitik = null;
+        $summaryParts = [];
 
         switch ($kategori) {
             case 'kasus':
-                $title = "LAPORAN REKAPITULASI DATA KASUS";
-                $data = Pengaduan::with('user')->latest()->get();
+                $title = 'LAPORAN REKAPITULASI DATA KASUS';
+                $shortTitle = 'Laporan Data Kasus';
+                $subtitle = 'Pilih periode dan filter kasus, klik Tampilkan, lalu Cetak PDF.';
+                $filterType = 'pengaduan';
+                $statusOptions = [
+                    'masuk'         => 'Menunggu Verifikasi',
+                    'investigasi'   => 'Investigasi',
+                    'tindak_lanjut' => 'Menunggu Tindak Lanjut',
+                    'selesai'       => 'Selesai',
+                    'ditolak'       => 'Ditolak',
+                ];
+                $q = Pengaduan::with('user');
+                $applyPeriode($q, 'created_at');
+                if ($status !== '') {
+                    $q->where('status', $status);
+                }
+                if ($tingkat !== '') {
+                    $q->where('tingkat_pelanggaran', $tingkat);
+                }
+                $data = $q->latest()->get();
+                $summaryParts[] = $buildPeriodeText();
+                $summaryParts[] = 'Status: ' . ($status !== '' ? ($statusLabelMap[$status] ?? ucfirst($status)) : 'Semua');
+                $summaryParts[] = 'Tingkat: ' . ($tingkat !== '' ? $tingkat : 'Semua');
                 break;
 
             case 'investigasi':
-                $title = "LAPORAN REKAPITULASI DATA HASIL INVESTIGASI";
-                $data = Pengaduan::with(['instansi', 'investigator'])->whereNotNull('fakta_lapangan')->latest()->get();
+                $title = 'LAPORAN REKAPITULASI DATA HASIL INVESTIGASI';
+                $shortTitle = 'Laporan Hasil Investigasi';
+                $subtitle = 'Pilih periode dan filter hasil investigasi, klik Tampilkan, lalu Cetak PDF.';
+                $filterType = 'pengaduan';
+                $statusOptions = [
+                    'investigasi'   => 'Investigasi',
+                    'tindak_lanjut' => 'Menunggu Tindak Lanjut',
+                    'selesai'       => 'Selesai',
+                ];
+                $q = Pengaduan::with(['instansi', 'investigator'])->where(function ($sub) {
+                    $sub->whereNotNull('fakta_lapangan')->orWhereNotNull('hasil_investigasi');
+                });
+                $applyPeriode($q, 'updated_at');
+                if ($status !== '') {
+                    $q->where('status', $status);
+                }
+                if ($tingkat !== '') {
+                    $q->where('tingkat_pelanggaran', $tingkat);
+                }
+                $data = $q->latest()->get();
+                $summaryParts[] = $buildPeriodeText();
+                $summaryParts[] = 'Status: ' . ($status !== '' ? ($statusLabelMap[$status] ?? ucfirst($status)) : 'Semua');
+                $summaryParts[] = 'Tingkat: ' . ($tingkat !== '' ? $tingkat : 'Semua');
                 break;
+
             case 'tindaklanjut':
-                $title = "LAPORAN REKAPITULASI DATA TINDAK LANJUT";
-                $data = Pengaduan::with(['instansi', 'investigator'])->whereNotNull('tindak_lanjut')->latest()->get();
+                $title = 'LAPORAN REKAPITULASI DATA TINDAK LANJUT';
+                $shortTitle = 'Laporan Tindak Lanjut & Sanksi';
+                $subtitle = 'Pilih periode eksekusi dan filter tindak lanjut, klik Tampilkan, lalu Cetak PDF.';
+                $filterType = 'pengaduan';
+                $statusOptions = [
+                    'tindak_lanjut' => 'Menunggu Tindak Lanjut',
+                    'selesai'       => 'Selesai',
+                ];
+                $q = Pengaduan::with(['instansi', 'investigator'])->whereNotNull('tindak_lanjut');
+                $applyPeriode($q, 'tanggal_tindak_lanjut');
+                if ($status !== '') {
+                    $q->where('status', $status);
+                }
+                if ($tingkat !== '') {
+                    $q->where('tingkat_pelanggaran', $tingkat);
+                }
+                $data = $q->latest()->get();
+                $summaryParts[] = $buildPeriodeText();
+                $summaryParts[] = 'Status: ' . ($status !== '' ? ($statusLabelMap[$status] ?? ucfirst($status)) : 'Semua');
+                $summaryParts[] = 'Tingkat: ' . ($tingkat !== '' ? $tingkat : 'Semua');
                 break;
+
             case 'bukti':
-                $title = "LAPORAN REKAPITULASI ARSIP LAMPIRAN BUKTI";
-                $data = Pengaduan::where(function($q) {
-                    $q->whereNotNull('lampiran_bukti')
-                      ->orWhereNotNull('lampiran_susulan')
-                      ->orWhereNotNull('bukti_investigasi');
-                })->latest()->get();
+                $title = 'LAPORAN REKAPITULASI ARSIP LAMPIRAN BUKTI';
+                $shortTitle = 'Laporan Arsip Berkas Bukti';
+                $subtitle = 'Pilih periode dan filter arsip bukti, klik Tampilkan, lalu Cetak PDF.';
+                $filterType = 'pengaduan';
+                $statusOptions = [
+                    'masuk'         => 'Menunggu Verifikasi',
+                    'investigasi'   => 'Investigasi',
+                    'tindak_lanjut' => 'Menunggu Tindak Lanjut',
+                    'selesai'       => 'Selesai',
+                    'ditolak'       => 'Ditolak',
+                ];
+                $q = Pengaduan::where(function ($sub) {
+                    $sub->whereNotNull('lampiran_bukti')
+                        ->orWhereNotNull('lampiran_susulan')
+                        ->orWhereNotNull('bukti_investigasi');
+                });
+                $applyPeriode($q, 'created_at');
+                if ($status !== '') {
+                    $q->where('status', $status);
+                }
+                if ($tingkat !== '') {
+                    $q->where('tingkat_pelanggaran', $tingkat);
+                }
+                $data = $q->latest()->get();
+                $summaryParts[] = $buildPeriodeText();
+                $summaryParts[] = 'Status: ' . ($status !== '' ? ($statusLabelMap[$status] ?? ucfirst($status)) : 'Semua');
+                $summaryParts[] = 'Tingkat: ' . ($tingkat !== '' ? $tingkat : 'Semua');
                 break;
+
             case 'tanggapan':
-                // REVISI: Mengambil data dari tabel pengaduan yang ada pesan susulannya
-                $title = "LAPORAN REKAPITULASI DATA INFORMASI TAMBAHAN PELAPOR";
-                $data = Pengaduan::whereNotNull('pesan_susulan')->with('user')->latest()->get();
+                $title = 'LAPORAN REKAPITULASI DATA INFORMASI TAMBAHAN PELAPOR';
+                $shortTitle = 'Laporan Informasi Susulan Pelapor';
+                $subtitle = 'Pilih periode dan filter informasi susulan, klik Tampilkan, lalu Cetak PDF.';
+                $filterType = 'pengaduan';
+                $statusOptions = [
+                    'masuk'         => 'Menunggu Verifikasi',
+                    'investigasi'   => 'Investigasi',
+                    'tindak_lanjut' => 'Menunggu Tindak Lanjut',
+                    'selesai'       => 'Selesai',
+                    'ditolak'       => 'Ditolak',
+                ];
+                $q = Pengaduan::whereNotNull('pesan_susulan')->with('user');
+                $applyPeriode($q, 'updated_at');
+                if ($status !== '') {
+                    $q->where('status', $status);
+                }
+                if ($tingkat !== '') {
+                    $q->where('tingkat_pelanggaran', $tingkat);
+                }
+                $data = $q->latest()->get();
+                $summaryParts[] = $buildPeriodeText();
+                $summaryParts[] = 'Status: ' . ($status !== '' ? ($statusLabelMap[$status] ?? ucfirst($status)) : 'Semua');
+                $summaryParts[] = 'Tingkat: ' . ($tingkat !== '' ? $tingkat : 'Semua');
                 break;
-            case 'pegawai':
-                $title = "LAPORAN REKAPITULASI DATA AKSES PENGAWAS (AKUN)";
-                $data = User::whereIn('peran', ['admin', 'investigator', 'verifikator'])->latest()->get();
-                break;
-            case 'pengguna':
-                $title = "LAPORAN REKAPITULASI DATA PELAPOR";
-                $data = User::where('peran', 'pelapor')->orWhereNull('peran')->latest()->get();
-                break;
-            case 'master_pegawai':
-                $title = "LAPORAN REKAPITULASI MASTER DATA PEGAWAI";
-                $data = Pegawai::with(['user', 'instansi'])->latest()->get();
-                break;
-            case 'kategori':
-                $title = "LAPORAN REKAPITULASI KATEGORI PELANGGARAN";
-                $data = \App\Models\Kategori::with('pengaduans')->latest()->get();
-                break;
-            case 'instansi':
-                $title = "LAPORAN DATA MASTER INSTANSI";
-                $data = Instansi::withCount(['pegawais', 'pengaduans'])->orderBy('id', 'asc')->get();
-                break;
+
             case 'log_aktivitas':
-                $title = "LAPORAN JEJAK AUDIT & LOG AKTIVITAS PENGGUNA";
-                $data = LogAktivitas::with(['user', 'pengaduan'])->latest('created_at')->limit(500)->get();
+                $title = 'LAPORAN JEJAK AUDIT & LOG AKTIVITAS PENGGUNA';
+                $shortTitle = 'Laporan Log Aktivitas (Jejak Audit)';
+                $subtitle = 'Pilih periode, peran, modul, atau aksi, klik Tampilkan, lalu Cetak PDF.';
+                $filterType = 'log';
+                $q = LogAktivitas::with(['user', 'pengaduan']);
+                $applyPeriode($q, 'created_at');
+                if ($peran !== '') {
+                    $q->where('peran_pengguna', $peran);
+                }
+                if ($modul !== '') {
+                    $q->where('modul', $modul);
+                }
+                if ($aksi !== '') {
+                    $q->where('aksi', $aksi);
+                }
+                $data = $q->latest('created_at')->limit(500)->get();
+                $summaryParts[] = $buildPeriodeText();
+                $summaryParts[] = 'Peran: ' . ($peran !== '' ? ucfirst($peran) : 'Semua');
+                $summaryParts[] = 'Modul: ' . ($modul !== '' ? $modul : 'Semua');
+                $summaryParts[] = 'Aksi: ' . ($aksi !== '' ? $aksi : 'Semua');
                 break;
+
             case 'rekap_kategori_bulanan':
                 $title = "LAPORAN REKAPITULASI PENGADUAN PER KATEGORI PER BULAN (TAHUN {$tahun})";
+                $shortTitle = 'Analitik Pengaduan per Kategori / Bulan';
+                $subtitle = 'Pilih tahun laporan untuk menampilkan matriks bulanan, lalu Cetak PDF.';
+                $filterType = 'analitik';
                 $analitik = $analitikService->rekapKategoriPerBulan($tahun);
+                $summaryParts[] = "Periode: Januari – Desember {$tahun}";
                 break;
+
             case 'rekap_waktu_triwulan':
                 $title = "LAPORAN RATA-RATA WAKTU PENYELESAIAN KASUS PER INSTANSI PER TRIWULAN (TAHUN {$tahun})";
+                $shortTitle = 'Analitik Waktu Penyelesaian / Triwulan';
+                $subtitle = 'Pilih tahun laporan untuk melihat rata-rata hari penyelesaian per instansi per triwulan.';
+                $filterType = 'analitik';
                 $analitik = $analitikService->rekapWaktuPenyelesaianPerInstansiTriwulan($tahun);
+                $summaryParts[] = "Periode: Triwulan I – IV Tahun {$tahun}";
                 break;
+
             case 'rekap_persentase_semester':
                 $title = "LAPORAN PERSENTASE KASUS SELESAI PER SEMESTER (TAHUN {$tahun})";
+                $shortTitle = 'Analitik Persentase Kasus Selesai / Semester';
+                $subtitle = 'Pilih tahun laporan untuk melihat rasio penyelesaian kasus Semester I & II.';
+                $filterType = 'analitik';
                 $analitik = $analitikService->rekapPersentaseSelesaiPerSemester($tahun);
+                $summaryParts[] = "Periode: Semester I & II Tahun {$tahun}";
+                break;
+
+            case 'pegawai':
+                $title = 'LAPORAN REKAPITULASI DATA AKSES PENGAWAS (AKUN)';
+                $shortTitle = 'Laporan Data Akses Pengawas';
+                $subtitle = 'Pratinjau daftar akun login internal sebelum dicetak ke PDF.';
+                $data = User::whereIn('peran', ['admin', 'investigator', 'verifikator'])->latest()->get();
+                $summaryParts[] = 'Semua Akun Pengawas Terdaftar';
+                break;
+
+            case 'pengguna':
+                $title = 'LAPORAN REKAPITULASI DATA PELAPOR';
+                $shortTitle = 'Laporan Data Pelapor';
+                $subtitle = 'Pratinjau daftar akun pelapor terdaftar sebelum dicetak ke PDF.';
+                $data = User::where('peran', 'pelapor')->orWhereNull('peran')->latest()->get();
+                $summaryParts[] = 'Semua Pelapor Terdaftar';
+                break;
+
+            case 'master_pegawai':
+                $title = 'LAPORAN REKAPITULASI MASTER DATA PEGAWAI';
+                $shortTitle = 'Laporan Master Data Pegawai';
+                $subtitle = 'Pratinjau master data pegawai Pemerintah Kota Banjarmasin.';
+                $data = Pegawai::with(['user', 'instansi'])->latest()->get();
+                $summaryParts[] = 'Semua Pegawai Terdaftar';
+                break;
+
+            case 'kategori':
+                $title = 'LAPORAN REKAPITULASI KATEGORI PELANGGARAN';
+                $shortTitle = 'Laporan Kategori Pelanggaran';
+                $subtitle = 'Pratinjau rekapitulasi kategori pelanggaran beserta rincian status kasus.';
+                $data = \App\Models\Kategori::with('pengaduans')->latest()->get();
+                $summaryParts[] = 'Semua Kategori Pelanggaran';
+                break;
+
+            case 'instansi':
+                $title = 'LAPORAN DATA MASTER INSTANSI';
+                $shortTitle = 'Laporan Data Master Instansi';
+                $subtitle = 'Pratinjau daftar SKPD / Instansi terdaftar beserta jumlah pegawai dan kasus.';
+                $data = Instansi::withCount(['pegawais', 'pengaduans'])->orderBy('id', 'asc')->get();
+                $summaryParts[] = 'Semua Instansi / SKPD Terdaftar';
                 break;
 
             default:
-                return redirect()->back()->with('error', 'Kategori rekapitulasi tidak valid!');
+                return null;
+        }
+
+        $filters = [
+            'periode_mode' => $periodeMode,
+            'dari'         => $dari,
+            'sampai'       => $sampai,
+            'bulan'        => $bulan,
+            'tahun'        => $tahun,
+            'status'       => $status,
+            'tingkat'      => $tingkat,
+            'peran'        => $peran,
+            'modul'        => $modul,
+            'aksi'         => $aksi,
+        ];
+
+        $activeQueryParams = [];
+        if ($filterType === 'pengaduan') {
+            if ($periodeMode !== 'semua') {
+                $activeQueryParams['periode_mode'] = $periodeMode;
+                if ($periodeMode === 'tanggal') {
+                    if ($dari !== '') $activeQueryParams['dari'] = $dari;
+                    if ($sampai !== '') $activeQueryParams['sampai'] = $sampai;
+                } elseif ($periodeMode === 'bulan') {
+                    $activeQueryParams['bulan'] = $bulan;
+                    $activeQueryParams['tahun'] = $tahun;
+                } elseif ($periodeMode === 'tahun') {
+                    $activeQueryParams['tahun'] = $tahun;
+                }
+            }
+            if ($status !== '') $activeQueryParams['status'] = $status;
+            if ($tingkat !== '') $activeQueryParams['tingkat'] = $tingkat;
+        } elseif ($filterType === 'log') {
+            if ($periodeMode !== 'semua') {
+                $activeQueryParams['periode_mode'] = $periodeMode;
+                if ($periodeMode === 'tanggal') {
+                    if ($dari !== '') $activeQueryParams['dari'] = $dari;
+                    if ($sampai !== '') $activeQueryParams['sampai'] = $sampai;
+                } elseif ($periodeMode === 'bulan') {
+                    $activeQueryParams['bulan'] = $bulan;
+                    $activeQueryParams['tahun'] = $tahun;
+                } elseif ($periodeMode === 'tahun') {
+                    $activeQueryParams['tahun'] = $tahun;
+                }
+            }
+            if ($peran !== '') $activeQueryParams['peran'] = $peran;
+            if ($modul !== '') $activeQueryParams['modul'] = $modul;
+            if ($aksi !== '') $activeQueryParams['aksi'] = $aksi;
+        } elseif ($filterType === 'analitik') {
+            $activeQueryParams['tahun'] = $tahun;
+        }
+
+        return [
+            'kategori'          => $kategori,
+            'title'             => $title,
+            'shortTitle'        => $shortTitle,
+            'subtitle'          => $subtitle,
+            'filterType'        => $filterType,
+            'statusOptions'     => $statusOptions,
+            'data'              => $data,
+            'analitik'          => $analitik,
+            'tahun'             => $tahun,
+            'daftarTahun'       => $daftarTahun,
+            'namaBulanList'     => $namaBulanList,
+            'filters'           => $filters,
+            'filterSummary'     => implode(' • ', $summaryParts),
+            'activeQueryParams' => $activeQueryParams,
+        ];
+    }
+
+    // HALAMAN PREVIEW & FILTER LAPORAN (GAYA SIPELAB)
+    public function previewLaporan(Request $request, $kategori)
+    {
+        $payload = $this->buildLaporanData($request, $kategori);
+        if (!$payload) {
+            return redirect()->route('admin.dashboard')->with('error', 'Kategori laporan tidak valid!');
+        }
+
+        return view('admin.laporan_preview', $payload);
+    }
+
+    // FUNGSI CETAK REKAPITULASI (PDF)
+    public function cetakRekap(Request $request, $kategori)
+    {
+        $payload = $this->buildLaporanData($request, $kategori);
+        if (!$payload) {
+            return redirect()->back()->with('error', 'Kategori rekapitulasi tidak valid!');
         }
 
         AuditLogger::record(
             modul: 'Laporan',
             aksi: 'EXPORT',
-            deskripsi: 'Admin mencetak laporan rekapitulasi PDF kategori: ' . strtoupper($kategori) . (in_array($kategori, ['rekap_kategori_bulanan', 'rekap_waktu_triwulan', 'rekap_persentase_semester']) ? " (Tahun {$tahun})" : '') . '.'
+            deskripsi: 'Admin mencetak laporan PDF kategori: ' . strtoupper($kategori) . ' (' . $payload['filterSummary'] . ').'
         );
 
-        $pdf = Pdf::loadView('admin.pdf_rekap', compact('data', 'title', 'kategori', 'tahun', 'analitik'));
+        $pdf = Pdf::loadView('admin.pdf_rekap', [
+            'data'          => $payload['data'],
+            'title'         => $payload['title'],
+            'kategori'      => $payload['kategori'],
+            'tahun'         => $payload['tahun'],
+            'analitik'      => $payload['analitik'],
+            'filterSummary' => $payload['filterSummary'],
+        ]);
         
         return $pdf->stream('Rekap_' . $kategori . '_' . date('Ymd') . '.pdf', ['Attachment' => false]);
-    }
-
-    public function exportExcel()
-    {
-        AuditLogger::record(
-            modul: 'Laporan',
-            aksi: 'EXPORT',
-            deskripsi: 'Admin mengekspor seluruh data pengaduan ke format Excel (.xlsx).'
-        );
-
-        return Excel::download(new PengaduanExport, 'Data-Pengaduan-Pemko-' . date('Y-m-d') . '.xlsx');
     }
 
     // FUNGSI KHUSUS: ADMIN EKSEKUSI VERIFIKASI & DISPOSISI KASUS

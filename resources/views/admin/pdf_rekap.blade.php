@@ -53,7 +53,10 @@
     </table>
     <div class="garis-kop"></div>
 
-    <div class="title">{{ $title }}</div>
+    <div class="title" style="margin-bottom: {{ !empty($filterSummary) ? '4px' : '15px' }};">{{ $title }}</div>
+    @if(!empty($filterSummary))
+        <div style="text-align: center; font-size: 9px; color: #555; margin-bottom: 14px;">{{ $filterSummary }}</div>
+    @endif
 
     @if($kategori == 'pegawai')
         <table class="data-table">
